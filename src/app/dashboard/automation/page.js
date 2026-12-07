@@ -9,11 +9,13 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { SAFE_ACCOUNT_FIELDS } from "@/lib/safe-fields";
+import { useEffectiveAccount } from "@/lib/account-context";
 import { useToast } from "../components/ToastProvider";
 import { useConfirm } from "../components/ConfirmProvider";
 
 export default function AutomationPage() {
   const toast = useToast();
+  const { effectiveAccountId } = useEffectiveAccount();
   // Account / automation state
   
   const confirmAction = useConfirm();
@@ -68,8 +70,9 @@ export default function AutomationPage() {
         const supabase = getSupabase();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
+        const acctId = effectiveAccountId || user.id;
 
-        const { data } = await supabase.from("accounts").select(SAFE_ACCOUNT_FIELDS).eq("id", user.id).single();
+        const { data } = await supabase.from("accounts").select(SAFE_ACCOUNT_FIELDS).eq("id", acctId).single();
         if (data) {
           setAccount(data);
           setAutoGreeting(data.auto_greeting || false);
@@ -90,11 +93,11 @@ export default function AutomationPage() {
         }
 
         // Fetch quick replies
-        const { data: qrData } = await supabase.from("quick_replies").select("*").eq("account_id", user.id).order("created_at");
+        const { data: qrData } = await supabase.from("quick_replies").select("*").eq("account_id", acctId).order("created_at");
         if (qrData) setQuickReplies(qrData);
 
         // Fetch FAQ count
-        const { count } = await supabase.from("faqs").select("*", { count: "exact", head: true }).eq("account_id", user.id);
+        const { count } = await supabase.from("faqs").select("*", { count: "exact", head: true }).eq("account_id", acctId);
         setFaqCount(count || 0);
       } catch (err) {
         console.error("Automation page load error:", err);
@@ -103,14 +106,18 @@ export default function AutomationPage() {
       }
     };
     load();
-  }, []);
+  }, [effectiveAccountId]);
 
   // Helper: update account field
   const updateAccount = async (field, value) => {
     const supabase = getSupabase();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    await supabase.from("accounts").update({ [field]: value }).eq("id", user.id);
+    const acctId = effectiveAccountId || user.id;
+    const { error } = await supabase.from("accounts").update({ [field]: value }).eq("id", acctId);
+    if (error) {
+      toast.error("Failed to update setting: " + error.message);
+    }
   };
 
   const handleSave = async () => {
@@ -119,7 +126,8 @@ export default function AutomationPage() {
       const supabase = getSupabase();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
-      await supabase.from("accounts").update({
+      const acctId = effectiveAccountId || user.id;
+      const { error } = await supabase.from("accounts").update({
         auto_greeting: autoGreeting,
         auto_greeting_message: autoGreetingMessage,
         greeting_per_channel: greetingPerChannel,
@@ -135,11 +143,14 @@ export default function AutomationPage() {
         abandoned_cart_auto_second_reminder: abandonedCartAutoSecondReminder,
         abandoned_cart_second_reminder_hours: abandonedCartSecondReminderHours,
         abandoned_cart_discount_percent: abandonedCartDiscountPercent,
-      }).eq("id", user.id);
+      }).eq("id", acctId);
+      if (error) throw error;
       setSaved(true);
+      toast.success("Automation settings saved");
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
       console.error("Save error:", err);
+      toast.error("Failed to save automation settings: " + (err.message || "Unknown error"));
     }
     setSaving(false);
   };

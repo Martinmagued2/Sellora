@@ -1,14 +1,25 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { 
-  MessageSquare, ShieldCheck, DollarSign, Zap, Link, 
-  CheckCircle, Sliders, ShoppingBag, ArrowUpRight, Loader2
+import {
+  Link as LinkIcon,
+  CheckCircle,
+  ShoppingBag,
+  ArrowUpRight,
+  Loader2,
+  Save,
+  Check,
 } from 'lucide-react';
 import { createClient } from "@/lib/supabase/client";
 import { useEffectiveAccount } from "@/lib/account-context";
 import { useCurrentStore } from "@/lib/store-context";
 import { useToast } from "../components/ToastProvider";
+
+const PERSONA_LABELS = {
+  strict: 'Strict',
+  friendly_negotiator: 'Friendly Negotiator',
+  generous_closer: 'Generous Closer',
+};
 
 export default function SocialSellingPage() {
   const toast = useToast();
@@ -16,6 +27,7 @@ export default function SocialSellingPage() {
   const { currentStoreId } = useCurrentStore();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [isEnabled, setIsEnabled] = useState(true);
   const [maxDiscount, setMaxDiscount] = useState(15);
   const [minMargin, setMinMargin] = useState(25);
@@ -25,9 +37,14 @@ export default function SocialSellingPage() {
   const [sampleProduct, setSampleProduct] = useState(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://sellorachat.com';
+  const offeredDiscount = Math.min(maxDiscount, 12);
   const sampleCheckoutLink = storeSlug
-    ? `${origin}/store/${storeSlug}?discount=HAGGLE${Math.min(maxDiscount, 12)}`
+    ? `${origin}/store/${storeSlug}?discount=HAGGLE${offeredDiscount}`
     : `${origin}/dashboard/stores`;
+
+  const basePrice = Number(sampleProduct?.price) > 0 ? Number(sampleProduct.price) * 2 : 1200;
+  const discountedPrice = basePrice * (1 - offeredDiscount / 100);
+  const bundleTitle = sampleProduct?.name ? `2x ${sampleProduct.name}` : '2x Store Bundle';
 
   useEffect(() => {
     const loadHaggleSettings = async () => {
@@ -53,7 +70,7 @@ export default function SocialSellingPage() {
         if (storeRes.data?.slug) setStoreSlug(storeRes.data.slug);
         if (prodRes.data) setSampleProduct(prodRes.data);
       } catch (err) {
-        console.log("No existing haggle settings found, using defaults");
+        console.error("Failed to load haggle settings:", err);
       } finally {
         setLoading(false);
       }
@@ -61,7 +78,12 @@ export default function SocialSellingPage() {
     loadHaggleSettings();
   }, [effectiveAccountId, currentStoreId]);
 
-  const handleSaveHaggleSettings = async (newEnabled, newMax, newMargin, newPersona) => {
+  const handleSaveHaggleSettings = async (
+    nextEnabled = isEnabled,
+    nextMax = maxDiscount,
+    nextMargin = minMargin,
+    nextPersona = personality
+  ) => {
     try {
       setSaving(true);
       const supabase = createClient();
@@ -69,19 +91,24 @@ export default function SocialSellingPage() {
       if (!user) return;
       const targetStoreKey = currentStoreId || effectiveAccountId || user.id;
 
-      const { error } = await supabase.from('social_haggle_settings').upsert({
-        store_id: targetStoreKey,
-        is_enabled: newEnabled,
-        max_discount_pct: newMax,
-        min_margin_pct: newMargin,
-        personality_style: newPersona
-      });
+      const { error } = await supabase.from('social_haggle_settings').upsert(
+        {
+          store_id: targetStoreKey,
+          is_enabled: nextEnabled,
+          max_discount_pct: nextMax,
+          min_margin_pct: nextMargin,
+          personality_style: nextPersona,
+        },
+        { onConflict: 'store_id' }
+      );
       if (error) throw error;
 
-      toast?.success("Haggle settings saved!");
+      setSaved(true);
+      toast?.success("Negotiation guardrails saved");
+      setTimeout(() => setSaved(false), 2000);
     } catch (err) {
       console.error("Save error:", err);
-      toast?.error("Failed to save haggle settings");
+      toast?.error("Failed to save haggle settings: " + (err.message || "Unknown error"));
     } finally {
       setSaving(false);
     }
@@ -90,158 +117,185 @@ export default function SocialSellingPage() {
   const handleCopyLink = () => {
     navigator.clipboard.writeText(sampleCheckoutLink);
     setCopiedLink(true);
+    toast?.success("Checkout link copied");
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
   if (loading) {
     return (
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "60vh" }}>
-        <Loader2 size={32} className="spin" style={{ color: "var(--accent-primary)" }} />
+        <Loader2 size={28} className="spin" style={{ color: "var(--accent-primary)" }} />
       </div>
     );
   }
 
   return (
-    <div style={{ paddingBottom: "var(--space-2xl)" }}>
-      {/* Page Header */}
+    <div style={{ maxWidth: 1120, paddingBottom: "var(--space-2xl)" }}>
       <div className="page-header">
         <div>
-          <h1 style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <MessageSquare size={28} style={{ color: "var(--accent-green)" }} />
-            Social Selling &amp; Dynamic Haggle Engine
-          </h1>
+          <h1>Social Selling</h1>
           <p style={{ color: "var(--text-tertiary)", fontSize: 13, marginTop: 4 }}>
-            Automated Conversational Negotiation Guardrails &amp; Instant WhatsApp / Instagram Checkout Cards
+            Set discount limits and margin guardrails enforced by your AI Sales Agent during DM negotiations.
           </p>
         </div>
         <div className="page-header-actions">
-          <button 
+          <button
+            type="button"
             onClick={() => {
               const nextVal = !isEnabled;
               setIsEnabled(nextVal);
               handleSaveHaggleSettings(nextVal, maxDiscount, minMargin, personality);
             }}
-            className={`btn ${isEnabled ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-            style={{ display: "flex", alignItems: "center", gap: 6 }}
+            className="btn btn-secondary btn-sm"
           >
-            <Zap size={14} />
-            Haggle Bot: {isEnabled ? 'ACTIVE' : 'PAUSED'}
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: isEnabled ? "var(--accent-green)" : "var(--text-tertiary)",
+                display: "inline-block",
+              }}
+            />
+            {isEnabled ? 'Negotiation active' : 'Negotiation paused'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSaveHaggleSettings()}
+            disabled={saving}
+            className="btn btn-primary btn-sm"
+          >
+            {saved ? <><Check size={14} /> Saved</> : saving ? <><Loader2 size={14} className="spin" /> Saving...</> : <><Save size={14} /> Save Rules</>}
           </button>
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "var(--space-xl)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 20 }}>
         {/* Guardrail Controls */}
-        <div className="dashboard-panel" style={{ padding: "var(--space-xl)" }}>
-          <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-lg)" }}>
-            <Sliders size={18} style={{ color: "var(--accent-green)" }} />
-            Merchant Dynamic Haggling Thresholds
+        <div className="dashboard-panel" style={{ padding: 24 }}>
+          <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 20, color: "var(--text-primary)" }}>
+            Negotiation Guardrails
           </h3>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-xl)" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--text-secondary)" }}>
-                <span>Maximum Allowed Dynamic Discount Cap</span>
-                <span style={{ color: "var(--accent-green)", fontFamily: "monospace", fontSize: 14 }}>{maxDiscount}%</span>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 500, marginBottom: 8, color: "var(--text-secondary)" }}>
+                <span>Maximum discount cap</span>
+                <span style={{ color: "var(--text-primary)", fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>{maxDiscount}%</span>
               </div>
-              <input 
-                type="range" 
-                min="5" 
-                max="40" 
-                value={maxDiscount} 
-                onChange={(e) => {
-                  const val = parseInt(e.target.value);
-                  setMaxDiscount(val);
-                  handleSaveHaggleSettings(isEnabled, val, minMargin, personality);
-                }}
-                style={{ width: "100%", accentColor: "var(--accent-green)" }}
+              <input
+                type="range"
+                min="5"
+                max="40"
+                value={maxDiscount}
+                onChange={(e) => setMaxDiscount(parseInt(e.target.value, 10))}
+                style={{ width: "100%", accentColor: "var(--accent-primary)" }}
               />
-              <p style={{ fontSize: 12, color: "var(--text-tertiary)", marginTop: 4 }}>AI bot will never exceed this discount rate during WhatsApp / IG haggling.</p>
+              <p style={{ fontSize: 12, color: "var(--text-tertiary)", marginTop: 6 }}>
+                The Sales Agent will never offer above {maxDiscount}% in any channel conversation.
+              </p>
             </div>
 
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--text-secondary)" }}>
-                <span>Minimum Required Profit Margin Guardrail</span>
-                <span style={{ color: "var(--accent-green)", fontFamily: "monospace", fontSize: 14 }}>{minMargin}%</span>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 500, marginBottom: 8, color: "var(--text-secondary)" }}>
+                <span>Minimum profit margin floor</span>
+                <span style={{ color: "var(--text-primary)", fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>{minMargin}%</span>
               </div>
-              <input 
-                type="range" 
-                min="10" 
-                max="50" 
-                value={minMargin} 
-                onChange={(e) => {
-                  const val = parseInt(e.target.value);
-                  setMinMargin(val);
-                  handleSaveHaggleSettings(isEnabled, maxDiscount, val, personality);
-                }}
-                style={{ width: "100%", accentColor: "var(--accent-green)" }}
+              <input
+                type="range"
+                min="10"
+                max="50"
+                value={minMargin}
+                onChange={(e) => setMinMargin(parseInt(e.target.value, 10))}
+                style={{ width: "100%", accentColor: "var(--accent-primary)" }}
               />
+              <p style={{ fontSize: 12, color: "var(--text-tertiary)", marginTop: 6 }}>
+                Discounts stop automatically before margin falls below {minMargin}%.
+              </p>
             </div>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Negotiation Persona &amp; Strategy</label>
+              <label className="form-label">Negotiation posture</label>
               <select
                 value={personality}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setPersonality(val);
-                  handleSaveHaggleSettings(isEnabled, maxDiscount, minMargin, val);
-                }}
+                onChange={(e) => setPersonality(e.target.value)}
                 className="form-input"
               >
-                <option value="strict">Strict (Firm Pricing, High Margin Defense)</option>
-                <option value="friendly_negotiator">Friendly Negotiator (Balanced Discount for Fast Closes)</option>
-                <option value="generous_closer">Generous Closer (Aggressive Conversions)</option>
+                <option value="strict">Strict — Firm pricing, protect margin</option>
+                <option value="friendly_negotiator">Friendly Negotiator — Balanced discount for fast closes</option>
+                <option value="generous_closer">Generous Closer — Prioritize conversion volume</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Live Simulation Preview */}
-        <div className="dashboard-panel" style={{ padding: "var(--space-xl)", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        {/* Live Preview */}
+        <div className="dashboard-panel" style={{ padding: 24, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 20 }}>
           <div>
-            <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-lg)" }}>
-              <MessageSquare size={18} style={{ color: "var(--accent-primary-light)" }} />
-              Live WhatsApp / DM Conversation Simulator
-            </h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <h3 style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
+                Negotiation Preview
+              </h3>
+              <span style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
+                {PERSONA_LABELS[personality] || personality}
+              </span>
+            </div>
 
-            <div style={{ background: "var(--bg-glass)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", padding: "var(--space-md)", display: "flex", flexDirection: "column", gap: "var(--space-md)", fontSize: 12 }}>
-              <div style={{ background: "var(--bg-primary)", padding: "var(--space-md)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)", maxWidth: "85%", color: "var(--text-secondary)" }}>
-                Buyer: "Hey! Love the items. Can you give me a discount if I buy 2 today?"
+            <div style={{ background: "var(--bg-primary)", border: "1px solid var(--border-subtle)", borderRadius: 10, padding: 16, display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
+              <div style={{ background: "var(--bg-secondary)", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--border-subtle)", maxWidth: "85%", color: "var(--text-secondary)" }}>
+                &ldquo;Hey! Can you give me a discount if I order 2 today?&rdquo;
               </div>
-              <div style={{ background: "rgba(0, 230, 118, 0.08)", border: "1px solid rgba(0, 230, 118, 0.2)", padding: "var(--space-md)", borderRadius: "var(--radius-md)", maxWidth: "90%", marginLeft: "auto", color: "var(--text-primary)" }}>
+              <div style={{ background: "rgba(99, 102, 241, 0.08)", border: "1px solid rgba(99, 102, 241, 0.22)", padding: "12px 14px", borderRadius: 8, maxWidth: "92%", marginLeft: "auto", color: "var(--text-primary)" }}>
                 <div>
-                  AI Bot ({personality}): "I can definitely help with that! If you bundle 2 items right now, I can unlock an exclusive <strong style={{ color: "var(--accent-green)" }}>{Math.min(maxDiscount, 12)}% discount</strong> for you!"
+                  {isEnabled
+                    ? `I can offer ${offeredDiscount}% off when you bundle 2 today — here is your checkout link.`
+                    : `Negotiation is currently paused — I will quote standard catalog pricing without discounts.`}
                 </div>
-                {/* 1-Tap Checkout Card Preview */}
-                <div style={{ background: "var(--bg-primary)", border: "1px solid var(--border-subtle)", padding: "var(--space-md)", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, gap: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <ShoppingBag size={18} style={{ color: "var(--accent-green)" }} />
+                <div style={{ background: "var(--bg-primary)", border: "1px solid var(--border-subtle)", padding: "10px 12px", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, gap: 12 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <ShoppingBag size={16} style={{ color: "var(--accent-primary-light)" }} />
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 12, color: "var(--text-primary)" }}>2x Store Bundle</div>
-                      <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}><span style={{ textDecoration: "line-through" }}>$178.00</span> → <strong style={{ color: "var(--accent-green)" }}>${(178 * (1 - Math.min(maxDiscount, 12) / 100)).toFixed(2)}</strong></div>
+                      <div style={{ fontWeight: 600, fontSize: 12.5, color: "var(--text-primary)" }}>{bundleTitle}</div>
+                      <div style={{ fontSize: 11.5, color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums" }}>
+                        {isEnabled ? (
+                          <>
+                            <span style={{ textDecoration: "line-through" }}>EGP {basePrice.toLocaleString()}</span>
+                            {" → "}
+                            <strong style={{ color: "var(--accent-green)" }}>EGP {Math.round(discountedPrice).toLocaleString()}</strong>
+                          </>
+                        ) : (
+                          <span>EGP {basePrice.toLocaleString()}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <button className="btn btn-primary btn-sm" style={{ fontSize: 11, padding: "4px 8px" }}>
-                    1-Tap Pay <ArrowUpRight size={12} />
-                  </button>
+                  <a
+                    href={sampleCheckoutLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-primary btn-sm"
+                    style={{ fontSize: 11.5, padding: "5px 10px" }}
+                  >
+                    Open Link <ArrowUpRight size={12} />
+                  </a>
                 </div>
               </div>
             </div>
           </div>
 
-          <div style={{ paddingTop: "var(--space-md)", borderTop: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ paddingTop: 14, borderTop: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ fontSize: 12, color: "var(--text-tertiary)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Dynamic 1-Tap Checkout Link Generator:</span>
-              <button 
+              <span>Storefront checkout link</span>
+              <button
+                type="button"
                 onClick={handleCopyLink}
-                style={{ background: "none", border: "none", color: "var(--accent-green)", cursor: "pointer", fontWeight: 600, display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}
+                style={{ background: "none", border: "none", color: "var(--accent-primary-light)", cursor: "pointer", fontWeight: 600, display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}
               >
-                {copiedLink ? <CheckCircle size={14} /> : <Link size={14} />}
-                {copiedLink ? 'Copied Link' : 'Copy Test Link'}
+                {copiedLink ? <CheckCircle size={13} /> : <LinkIcon size={13} />}
+                {copiedLink ? 'Copied' : 'Copy link'}
               </button>
             </div>
-            <div style={{ background: "var(--bg-glass)", padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border-subtle)", fontFamily: "monospace", fontSize: 11, color: "var(--text-tertiary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <div style={{ background: "var(--bg-primary)", padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border-subtle)", fontFamily: "monospace", fontSize: 11.5, color: "var(--text-tertiary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {sampleCheckoutLink}
             </div>
           </div>
@@ -250,5 +304,3 @@ export default function SocialSellingPage() {
     </div>
   );
 }
-
-

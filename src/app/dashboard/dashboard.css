@@ -6950,3 +6950,431 @@ html[data-theme="light"] .bottom-nav {
   border-radius: 2px;
   font-weight: 600;
 }
+
+
+/* ============================================================================
+   SELLORA 2.0 — HUMAN-CRAFTED EDITORIAL WORKSPACE SYSTEM
+   Eliminates AI-template neon glows, bouncy cards, and uniform card grids.
+   Preserves Sellora obsidian/alabaster surfaces & restrained indigo accent.
+   ============================================================================ */
+
+.dashboard-layout {
+  background: var(--bg-primary);
+  font-family: var(--font-family);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---------- Restrained Sidebar & Topbar ---------- */
+.sidebar {
+  width: 244px;
+  background: var(--bg-secondary);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.main-content {
+  margin-inline-start: 244px;
+}
+
+@media (max-width: 1024px) {
+  .main-content {
+    margin-inline-start: 0;
+  }
+}
+
+.sidebar-header {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sidebar-section {
+  margin-bottom: 18px;
+}
+
+.sidebar-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  opacity: 0.75;
+  padding: 6px 12px 4px;
+  margin-bottom: 2px;
+}
+
+.sidebar-link {
+  padding: 8px 12px;
+  gap: 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sidebar-link:hover {
+  background: var(--bg-glass-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-link.active {
+  background: rgba(99, 102, 241, 0.11);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sidebar-link.active::before {
+  width: 2.5px;
+  top: 7px;
+  bottom: 7px;
+  border-radius: 2px;
+  background: var(--accent-primary);
+}
+
+.topbar {
+  height: 58px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  backdrop-filter: none;
+  padding: 0 28px;
+}
+
+.page-content {
+  padding: 28px 32px 48px;
+  max-width: 1400px;
+}
+
+@media (max-width: 768px) {
+  .topbar {
+    padding: 0 16px;
+  }
+  .page-content {
+    padding: 18px 16px 92px;
+  }
+}
+
+/* ---------- Page Header Hierarchy ---------- */
+.page-header {
+  margin-bottom: 24px;
+  gap: 16px;
+}
+
+.page-header h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+/* ---------- Flat, Tactile Panels & Cards (No Neon Glows or Hover Bounce) ---------- */
+.dashboard-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: border-color 150ms ease;
+}
+
+.dashboard-panel:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.dashboard-panel::before,
+.dashboard-panel::after {
+  display: none !important;
+}
+
+.dashboard-panel-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dashboard-panel-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+/* Strip AI-template rainbow glow strips & bouncy hover from legacy .stat-card */
+.stat-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: none;
+  transition: border-color 150ms ease;
+  position: relative;
+}
+
+.stat-card::before,
+.stat-card::after {
+  display: none !important;
+}
+
+.stat-card:hover {
+  transform: none !important;
+  box-shadow: none !important;
+  border-color: var(--border-medium);
+}
+
+.stat-card-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* ---------- Buttons Inside Dashboard (Crisp, No Neon Drop Shadow) ---------- */
+.dashboard-layout .btn-primary {
+  background: var(--accent-primary);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 500;
+  font-size: 13px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dashboard-layout .btn-primary:hover:not(:disabled) {
+  background: #4F46E5;
+  transform: none;
+  box-shadow: none;
+}
+
+.dashboard-layout .btn-secondary {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-medium);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 13px;
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dashboard-layout .btn-secondary:hover:not(:disabled) {
+  background: var(--bg-glass-hover);
+  border-color: var(--border-medium);
+  transform: none;
+}
+
+.dashboard-layout .btn-ghost {
+  border-radius: 8px;
+  font-weight: 500;
+  font-size: 13px;
+}
+
+/* ---------- Form Controls ---------- */
+.dashboard-layout .form-input,
+.dashboard-layout input[type="text"],
+.dashboard-layout input[type="email"],
+.dashboard-layout input[type="number"],
+.dashboard-layout select {
+  border-radius: 8px;
+  border: 1px solid var(--border-medium);
+  background: var(--bg-primary);
+  font-size: 13.5px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.dashboard-layout .form-input:focus,
+.dashboard-layout input:focus,
+.dashboard-layout select:focus,
+.dashboard-layout textarea:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+  outline: none;
+}
+
+/* ---------- Merchant Ledger Primitives (Anti-Slop Dashboard) ---------- */
+.ledger-strip {
+  display: grid;
+  grid-template-columns: 1.45fr repeat(4, 1fr);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.ledger-cell {
+  padding: 20px 22px;
+  border-inline-end: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ledger-cell:last-child {
+  border-inline-end: none;
+}
+
+.ledger-cell--hero {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.055) 0%, transparent 100%);
+}
+
+.ledger-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ledger-value {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-cell--hero .ledger-value {
+  font-size: 30px;
+}
+
+.ledger-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1180px) {
+  .ledger-strip {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .ledger-cell {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 680px) {
+  .ledger-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ledger-cell--hero {
+    grid-column: 1 / -1;
+    border-inline-end: none;
+  }
+}
+
+.workspace-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .workspace-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.segmented-btn {
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.segmented-btn:hover {
+  color: var(--text-primary);
+}
+
+.segmented-btn.active {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.quiet-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 120ms ease;
+}
+
+.quiet-list-row:last-child {
+  border-bottom: none;
+}
+
+.quiet-list-row:hover {
+  background: var(--bg-glass);
+}
+
+/* ---------- Light Mode Precision Refinements ---------- */
+:root[data-theme="light"] .dashboard-layout {
+  background: #F7F7F9;
+}
+
+:root[data-theme="light"] .sidebar,
+:root[data-theme="light"] .dashboard-panel,
+:root[data-theme="light"] .stat-card,
+:root[data-theme="light"] .ledger-strip {
+  background: #FFFFFF;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="light"] .topbar {
+  background: #F7F7F9;
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="light"] .segmented-control {
+  background: #EFEFF3;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="light"] .segmented-btn.active {
+  background: #FFFFFF;
+  color: #0F1117;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="light"] .dashboard-layout .form-input,
+:root[data-theme="light"] .dashboard-layout input[type="text"],
+:root[data-theme="light"] .dashboard-layout input[type="email"],
+:root[data-theme="light"] .dashboard-layout input[type="number"],
+:root[data-theme="light"] .dashboard-layout select {
+  background: #FFFFFF;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+/* ---------- Reduced Motion Respect ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

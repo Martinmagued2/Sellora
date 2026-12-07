@@ -1,32 +1,29 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
 import {
   ShoppingBag, MessageCircle, UserPlus, Bot, Star, Tag,
   RefreshCw, Activity,
 } from "lucide-react";
 
-/**
- * LiveActivityFeed — shows a real-time feed of the latest activities
- * on the dashboard home. Auto-refreshes every 30 seconds.
- * Makes the dashboard feel alive.
- */
 export default function LiveActivityFeed({ limit = 8 }) {
+  const { effectiveAccountId } = useEffectiveAccount();
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
+      const acctId = effectiveAccountId || user.id;
 
-      // Fetch recent notifications as activity items
       const { data: notifs } = await supabase
         .from("notifications")
         .select("id, type, title, body, created_at, read")
-        .eq("account_id", user.id)
+        .eq("account_id", acctId)
         .order("created_at", { ascending: false })
         .limit(limit);
 
@@ -45,42 +42,31 @@ export default function LiveActivityFeed({ limit = 8 }) {
       } else {
         setActivities([]);
       }
-    } catch (e) {
+    } catch {
       // Silent fail
     } finally {
       setLoading(false);
     }
-  };
+  }, [effectiveAccountId, limit]);
 
   useEffect(() => {
-    load();
-    const interval = setInterval(load, 30000); // refresh every 30s
-    return () => clearInterval(interval);
-  }, []);
+    const initial = setTimeout(() => { load(); }, 0);
+    const interval = setInterval(load, 30000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(interval);
+    };
+  }, [load]);
 
   return (
-    <div style={{
-      background: "var(--bg-card, rgba(33,34,44,0.7))",
-      border: "1px solid var(--border-subtle, rgba(255,255,255,0.06))",
-      borderRadius: 14, padding: 16, maxHeight: 320, overflow: "hidden",
-    }}>
-      {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Activity size={16} color="var(--accent-primary)" />
-          <span style={{ fontSize: 14, fontWeight: 700 }}>Recent Activity</span>
-          {/* Live dot */}
-          <span style={{
-            width: 6, height: 6, borderRadius: "50%",
-            background: "#3BA55C",
-            animation: "live-pulse 2s ease-in-out infinite",
-          }} />
-          <style>{`@keyframes live-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }`}</style>
-        </div>
-        <button onClick={load} style={{ background: "transparent", border: "none", color: "var(--text-tertiary)", cursor: "pointer", padding: 4 }}>
+    <div className="dashboard-panel" style={{ maxHeight: 340, overflow: "hidden" }}>
+      <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <h3>Recent Activity</h3>
+        <button type="button" onClick={load} style={{ background: "transparent", border: "none", color: "var(--text-tertiary)", cursor: "pointer", padding: 4 }} title="Refresh activity">
           <RefreshCw size={13} />
         </button>
       </div>
+      <div style={{ padding: "8px 16px 14px" }}>
 
       {/* Feed */}
       {loading ? (
@@ -131,6 +117,7 @@ export default function LiveActivityFeed({ limit = 8 }) {
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }

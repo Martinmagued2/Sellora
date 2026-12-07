@@ -28,8 +28,17 @@ export default function AIQualityIntelligence() {
   };
 
   useEffect(() => {
-    load(days);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+    fetch(`/api/ai/quality-intelligence?days=${days}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json) setData(json);
+      })
+      .catch((err) => console.error("[AIQualityIntelligence] load error:", err))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [days]);
 
   const summary = data?.summary;
@@ -37,16 +46,11 @@ export default function AIQualityIntelligence() {
   return (
     <div className="dashboard-panel" style={{ marginBottom: "var(--space-xl)" }}>
       <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 34, height: 34, borderRadius: 10, background: "rgba(99, 102, 241, 0.14)", color: "var(--accent-primary-light)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Sparkles size={18} />
-          </div>
-          <div>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>AI Quality Intelligence</h3>
-            <p style={{ margin: 0, fontSize: 12, color: "var(--text-tertiary)" }}>
-              Live diagnostics of AI accuracy, escalations, missed sales, and knowledge gaps
-            </p>
-          </div>
+        <div>
+          <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 600 }}>AI Quality Intelligence</h3>
+          <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-tertiary)" }}>
+            Accuracy, escalations, missed sales, and knowledge gaps across recent conversations
+          </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <select

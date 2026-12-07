@@ -56,82 +56,49 @@ export default function AnimatedStatCard({ label, value = 0, formatFn, icon: Ico
     <div
       ref={ref}
       style={{
-        background: "var(--bg-card, rgba(33,34,44,0.7))",
-        border: "1px solid var(--border-subtle, rgba(255,255,255,0.06))",
-        borderRadius: 14,
-        padding: 16,
+        background: "var(--bg-secondary)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: 12,
+        padding: "18px 20px",
         position: "relative",
-        overflow: "hidden",
-        transition: "all 0.2s ease",
+        transition: "border-color 150ms ease",
         cursor: "default",
       }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.borderColor = color + "40";
-        e.currentTarget.style.transform = "translateY(-2px)";
-        e.currentTarget.style.boxShadow = `0 8px 24px -8px ${color}30`;
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.borderColor = "var(--border-subtle, rgba(255,255,255,0.06))";
-        e.currentTarget.style.transform = "translateY(0)";
-        e.currentTarget.style.boxShadow = "none";
-      }}
     >
-      {/* Gradient glow on top */}
-      <div style={{
-        position: "absolute", top: 0, left: 0, right: 0, height: 2,
-        background: `linear-gradient(90deg, transparent, ${color}, transparent)`,
-        opacity: 0.6,
-      }} />
-
       {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-        <div style={{
-          width: 32, height: 32, borderRadius: 8,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          background: color + "15",
-        }}>
-          {Icon && <Icon size={16} color={color} />}
-        </div>
-        {trend !== undefined && trend !== 0 && (
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 500, color: "var(--text-tertiary)" }}>
+          {label}
+        </span>
+        {trend !== undefined && trend !== 0 ? (
           <div style={{
-            display: "flex", alignItems: "center", gap: 2,
-            padding: "2px 8px", borderRadius: 12, fontSize: 11, fontWeight: 700,
-            background: trendUp ? "rgba(59,165,92,0.1)" : "rgba(237,66,69,0.1)",
-            color: trendUp ? "#3BA55C" : "#ED4245",
+            display: "inline-flex", alignItems: "center", gap: 2,
+            fontSize: 11.5, fontWeight: 600, fontVariantNumeric: "tabular-nums",
+            color: trendUp ? "var(--accent-green)" : "var(--accent-red)",
           }}>
-            {trendUp ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
+            {trendUp ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
             {Math.abs(trend)}%
           </div>
-        )}
+        ) : Icon ? (
+          <Icon size={15} style={{ color: "var(--text-tertiary)", opacity: 0.7 }} />
+        ) : null}
       </div>
 
       {/* Value */}
       <div style={{
-        fontSize: 24, fontWeight: 800, color: "var(--text-primary, #fff)",
-        marginBottom: 2,
+        fontSize: 26, fontWeight: 600, letterSpacing: "-0.025em",
+        fontVariantNumeric: "tabular-nums",
+        color: "var(--text-primary)",
+        lineHeight: 1.2,
       }}>
         {formatted}
       </div>
 
-      {/* Label */}
-      <div style={{ fontSize: 12, color: "var(--text-tertiary, rgba(255,255,255,0.4))", marginBottom: 8 }}>
-        {label}
-      </div>
-
       {/* Sparkline */}
       {sparkData.length > 1 && (
-        <svg width="100%" height="28" viewBox="0 0 100 28" preserveAspectRatio="none" style={{ marginTop: 4 }}>
-          <defs>
-            <linearGradient id={`spark-${label}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.3" />
-              <stop offset="100%" stopColor={color} stopOpacity="0" />
-            </linearGradient>
-          </defs>
+        <svg width="100%" height="26" viewBox="0 0 100 28" preserveAspectRatio="none" style={{ marginTop: 10 }}>
           {sparkPath && (
-            <>
-              <path d={`${sparkPath} L 100 28 L 0 28 Z`} fill={`url(#spark-${label})`} />
-              <path d={sparkPath} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </>
+            <path d={sparkPath} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           )}
         </svg>
       )}

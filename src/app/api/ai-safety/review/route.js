@@ -28,6 +28,7 @@ import { getAuthUser } from "@/lib/auth-helper";
 import { sendMessage } from "@/lib/channels/meta";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendTelegramMessage } from "@/lib/telegram";
+import { decryptToken } from "@/lib/encryption";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -54,7 +55,7 @@ async function deliverReply({ channel, account, customer, content, conversationI
         to,
         message: content,
         phoneNumberId: account.whatsapp_phone_number_id,
-        accessToken: account.whatsapp_access_token,
+        accessToken: decryptToken(account.whatsapp_access_token),
       });
       return { success: true, messageId: result?.messages?.[0]?.id };
     }
@@ -64,7 +65,7 @@ async function deliverReply({ channel, account, customer, content, conversationI
       if (!chatId) return { success: false, error: "Customer has no Telegram chat ID" };
       if (!account.telegram_bot_token) return { success: false, error: "Telegram not connected" };
       const result = await sendTelegramMessage({
-        botToken: account.telegram_bot_token,
+        botToken: decryptToken(account.telegram_bot_token),
         chatId,
         text: content,
       });
@@ -104,7 +105,8 @@ async function deliverReply({ channel, account, customer, content, conversationI
       return { success: false, error: `${channel} not connected` };
     }
     const pageId = channel === "instagram" ? account.instagram_page_id : account.facebook_page_id;
-    const accessToken = channel === "instagram" ? account.instagram_access_token : account.facebook_access_token;
+    const rawToken = channel === "instagram" ? (account.instagram_access_token || account.facebook_access_token) : account.facebook_access_token;
+    const accessToken = rawToken ? decryptToken(rawToken) : null;
     await sendMessage({ recipientId, message: content, pageId, accessToken });
     return { success: true };
   } catch (err) {

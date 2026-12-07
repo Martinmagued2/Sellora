@@ -2,10 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ShoppingBag, Users, MessageCircle, Bot,
-  Clock, Target, DollarSign, Activity, Check, ArrowRight, Package, Filter,
-} from "lucide-react";
+import { Check, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useEffectiveAccount } from "@/lib/account-context";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
@@ -13,11 +10,8 @@ import { formatCurrency } from "@/lib/format";
 import InventoryAlerts from "@/app/dashboard/components/InventoryAlerts";
 import AICommandCenter from "@/app/dashboard/components/AICommandCenter";
 import OnboardingChecklist from "@/app/dashboard/components/OnboardingChecklist";
-import AnimatedStatCard from "@/app/dashboard/components/AnimatedStatCard";
-import SmartGreeting from "@/app/dashboard/components/SmartGreeting";
 import MilestoneTracker from "@/app/dashboard/components/MilestoneTracker";
 import LiveActivityFeed from "@/app/dashboard/components/LiveActivityFeed";
-import QuickStatsBar from "@/app/dashboard/components/QuickStatsBar";
 import { DashboardSkeleton } from "@/components/SkeletonLoader";
 
 export default function DashboardHome() {
@@ -205,39 +199,67 @@ export default function DashboardHome() {
     cancelled: "var(--accent-red)",
   };
 
+  const firstName =
+    user?.user_metadata?.full_name?.split(" ")[0] ||
+    user?.email?.split("@")[0] ||
+    "there";
+  const hour = new Date().getHours();
+  const greetingPrefix =
+    hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+  const rangeOptions = [
+    { id: "7d", label: "7D" },
+    { id: "30d", label: "30D" },
+    { id: "90d", label: "90D" },
+    { id: "all", label: "All" },
+  ];
+
   return (
     <>
       <OnboardingChecklist />
       <MilestoneTracker stats={stats} />
-      <SmartGreeting user={user} stats={stats} />
 
-      {/* Working Filters Bar */}
-      <div style={{
-        display: "flex", alignItems: "center", justifyContent: "space-between",
-        flexWrap: "wrap", gap: 12, marginBottom: "var(--space-lg)",
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--text-tertiary)" }}>
-          <Filter size={14} />
-          <span>{t("dashboard.overview", "Business Command Center")}</span>
+      {/* Editorial Workspace Header + Controls */}
+      <div
+        className="page-header"
+        style={{
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 16,
+          marginBottom: 22,
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0 }}>
+            {greetingPrefix}, {firstName}
+          </h1>
+          <p style={{ color: "var(--text-tertiary)", fontSize: 13.5, marginTop: 4 }}>
+            {stats.totalOrders > 0 || stats.totalConversations > 0
+              ? `${stats.activeConversations} active chats · ${stats.totalOrders} orders in this window`
+              : "Here is your store ledger. Connect a channel or add products to start receiving orders."}
+          </p>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <select
-            className="form-input"
-            value={dateRange}
-            onChange={(e) => setDateRange(e.target.value)}
-            style={{ width: "auto", padding: "6px 12px", fontSize: 12 }}
-            aria-label="Date range filter"
-          >
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
-            <option value="90d">Last 90 days</option>
-            <option value="all">All time</option>
-          </select>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="segmented-control" role="group" aria-label="Date range">
+            {rangeOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDateRange(opt.id)}
+                className={`segmented-btn ${dateRange === opt.id ? "active" : ""}`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <select
             className="form-input"
             value={channelFilter}
             onChange={(e) => setChannelFilter(e.target.value)}
-            style={{ width: "auto", padding: "6px 12px", fontSize: 12 }}
+            style={{ width: "auto", height: 32, padding: "0 10px", fontSize: 12.5 }}
             aria-label="Channel filter"
           >
             <option value="all">All channels</option>
@@ -250,250 +272,315 @@ export default function DashboardHome() {
       </div>
 
       {stats.totalMessages > 0 && <AICommandCenter />}
-      {stats.totalMessages > 0 && <QuickStatsBar stats={stats} />}
 
       {stats.totalMessages === 0 && stats.totalOrders === 0 && dateRange === "all" && channelFilter === "all" ? (
-        <div style={{ marginTop: "var(--space-xl)" }}>
-          <div style={{ textAlign: "center", marginBottom: "var(--space-xl)" }}>
-            <img src="/logo.png" alt="Sellora" style={{ width: 48, height: 48, borderRadius: 12, margin: "0 auto var(--space-md)" }} />
-            <h1 style={{ fontSize: "var(--font-size-3xl)", fontWeight: 800, marginBottom: "var(--space-xs)" }}>Welcome to Sellora</h1>
-            <p style={{ color: "var(--text-tertiary)" }}>Your workspace is ready. Complete these steps to start automating sales.</p>
+        <div className="dashboard-panel" style={{ maxWidth: 720, padding: "28px 32px", marginTop: 12 }}>
+          <div style={{ marginBottom: 22 }}>
+            <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text-primary)", marginBottom: 4 }}>
+              Set up your store workspace
+            </div>
+            <p style={{ fontSize: 13, color: "var(--text-tertiary)", margin: 0 }}>
+              Complete these three steps so Sellora can reply to customers and book orders automatically.
+            </p>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)", background: "var(--bg-card)", padding: "var(--space-xl)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", paddingBottom: "var(--space-md)", borderBottom: "1px solid var(--border-subtle)" }}>
-              <div style={{ width: 32, height: 32, borderRadius: "50%", background: "rgba(16, 185, 129, 0.12)", color: "var(--accent-green)", display: "flex", alignItems: "center", justifyContent: "center" }}><Check size={16} /></div>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 0", borderBottom: "1px solid var(--border-subtle)" }}>
+              <div style={{ width: 26, height: 26, borderRadius: "50%", background: "rgba(16, 185, 129, 0.12)", color: "var(--accent-green)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                <Check size={14} />
+              </div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600 }}>Create your workspace</div>
-                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Account active and secured.</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Workspace created</div>
+                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Your merchant account is active.</div>
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", paddingBottom: "var(--space-md)", borderBottom: "1px solid var(--border-subtle)" }}>
-              <div style={{ width: 32, height: 32, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 13 }}>2</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 0", borderBottom: "1px solid var(--border-subtle)" }}>
+              <div style={{ width: 26, height: 26, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 12, flexShrink: 0 }}>2</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600 }}>Connect a messaging channel</div>
-                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Link WhatsApp, Instagram, Facebook Messenger, or Telegram.</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Connect a messaging channel</div>
+                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>WhatsApp, Instagram, Facebook Messenger, or Telegram.</div>
               </div>
-              <button className="btn btn-secondary btn-sm" onClick={() => router.push("/dashboard/settings?tab=channels")}>Connect</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => router.push("/dashboard/settings?tab=channels")}>Connect</button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", paddingBottom: "var(--space-md)", borderBottom: "1px solid var(--border-subtle)" }}>
-              <div style={{ width: 32, height: 32, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 13 }}>3</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 0", borderBottom: "1px solid var(--border-subtle)" }}>
+              <div style={{ width: 26, height: 26, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 12, flexShrink: 0 }}>3</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600 }}>Add your product catalog</div>
-                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Ground your AI sales agent in real prices and stock.</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Add your product catalog</div>
+                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Ground your AI agent in real prices, variants, and inventory.</div>
               </div>
-              <button className="btn btn-secondary btn-sm" onClick={() => router.push("/dashboard/products")}>Add Products</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => router.push("/dashboard/products")}>Add Products</button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)" }}>
-              <div style={{ width: 32, height: 32, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 13 }}>4</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 14, paddingTop: 14 }}>
+              <div style={{ width: 26, height: 26, border: "1px solid var(--border-medium)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-tertiary)", fontSize: 12, flexShrink: 0 }}>4</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600 }}>Test your AI agent or open Unified Inbox</div>
-                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Simulate a customer order before going live.</div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Open Unified Inbox</div>
+                <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>Reply to customers or test your AI agent live.</div>
               </div>
-              <button className="btn btn-primary btn-sm" onClick={() => router.push("/dashboard/conversations")}>Go to Inbox <ArrowRight size={14} /></button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => router.push("/dashboard/conversations")}>
+                Go to Inbox <ArrowRight size={14} />
+              </button>
             </div>
           </div>
         </div>
       ) : (
         <>
-          {/* Key Metrics Row */}
-          <div className="stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "var(--space-md)", marginBottom: "var(--space-lg)" }}>
-            <div>
-              <AnimatedStatCard
-                label="Paid Revenue"
-                value={stats.revenue}
-                formatFn={(v) => formatCurrency(v, stats.currency, lang)}
-                icon={DollarSign}
-                color="#10B981"
-              />
-              {stats.pendingRevenue > 0 && (
-                <div style={{ fontSize: "var(--font-size-xs)", color: "var(--accent-orange)", marginTop: 4 }}>
-                  +{formatCurrency(stats.pendingRevenue, stats.currency, lang)} pending
-                </div>
-              )}
+          {/* Unified Merchant Ledger Strip — Zero Rainbow Glows, Zero Orphan Cards */}
+          <div className="ledger-strip">
+            <div className="ledger-cell ledger-cell--hero">
+              <div className="ledger-label">
+                <span>Paid Revenue</span>
+              </div>
+              <div className="ledger-value">
+                {formatCurrency(stats.revenue, stats.currency, lang)}
+              </div>
+              <div className="ledger-meta">
+                {stats.pendingRevenue > 0
+                  ? `+${formatCurrency(stats.pendingRevenue, stats.currency, lang)} awaiting payment`
+                  : "All settled orders"}
+              </div>
             </div>
 
-            <AnimatedStatCard
-              label="Total Orders"
-              value={stats.totalOrders}
-              icon={ShoppingBag}
-              color="#6366F1"
-            />
+            <div className="ledger-cell">
+              <div className="ledger-label">Orders</div>
+              <div className="ledger-value">{stats.totalOrders}</div>
+              <div className="ledger-meta">{stats.conversionRate}% chat conversion</div>
+            </div>
 
-            <AnimatedStatCard
-              label="New Customers"
-              value={stats.totalCustomers}
-              icon={Users}
-              color="#38BDF8"
-            />
+            <div className="ledger-cell">
+              <div className="ledger-label">Active Chats</div>
+              <div className="ledger-value">{stats.activeConversations}</div>
+              <div className="ledger-meta">{stats.totalCustomers} customers</div>
+            </div>
 
-            <AnimatedStatCard
-              label="Active Chats"
-              value={stats.activeConversations}
-              icon={Activity}
-              color="#F59E0B"
-            />
+            <div className="ledger-cell">
+              <div className="ledger-label">AI Resolution</div>
+              <div className="ledger-value">{stats.aiPct}%</div>
+              <div className="ledger-meta">
+                {stats.avgResponseTime > 0
+                  ? `${formatResponseTime(stats.avgResponseTime)} avg response`
+                  : "No replies yet"}
+              </div>
+            </div>
 
-            <AnimatedStatCard
-              label="Conversion Rate"
-              value={stats.conversionRate}
-              formatFn={(v) => `${v}%`}
-              icon={Target}
-              color="#818CF8"
-            />
-
-            <AnimatedStatCard
-              label="Avg Response"
-              value={stats.avgResponseTime}
-              formatFn={(v) => (v > 0 ? formatResponseTime(v) : "—")}
-              icon={Clock}
-              color="#06B6D4"
-            />
-
-            <AnimatedStatCard
-              label="AI Resolution"
-              value={stats.aiPct}
-              formatFn={(v) => `${v}%`}
-              icon={Bot}
-              color="#10B981"
-            />
+            <div className="ledger-cell">
+              <div className="ledger-label">Delivered</div>
+              <div className="ledger-value">{stats.ordersByStatus.delivered || 0}</div>
+              <div className="ledger-meta">
+                {stats.ordersByStatus.pending || 0} pending · {stats.ordersByStatus.shipped || 0} in transit
+              </div>
+            </div>
           </div>
 
           <InventoryAlerts />
 
-          <div style={{ marginBottom: "var(--space-xl)" }}>
-            <LiveActivityFeed limit={8} />
-          </div>
-
-          {/* Middle Row: Order Pipeline + Channel Performance + Popular Products */}
-          <div className="dashboard-grid" style={{ marginTop: "var(--space-lg)" }}>
-            <div className="dashboard-panel">
-              <div className="dashboard-panel-header"><h3>Order Pipeline</h3></div>
-              <div className="dashboard-panel-body" style={{ padding: "var(--space-lg)" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "var(--space-sm)" }}>
-                  {Object.entries(stats.ordersByStatus).map(([status, count]) => (
-                    <div key={status} style={{ textAlign: "center", padding: "var(--space-md)", background: "var(--bg-glass)", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
-                      <div style={{ fontSize: "var(--font-size-2xl)", fontWeight: 800, color: statusColors[status] }}>{count}</div>
-                      <div style={{ fontSize: 11, color: "var(--text-tertiary)", textTransform: "capitalize", marginTop: 2 }}>{status}</div>
-                    </div>
-                  ))}
+          {/* Asymmetric Operational Workspace Split */}
+          <div className="workspace-split">
+            {/* Primary Column: Orders Ledger + Pipeline + Popular Products */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+              {/* Recent Orders */}
+              <div className="dashboard-panel" style={{ overflow: "hidden" }}>
+                <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <h3>Recent Orders</h3>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => router.push("/dashboard/orders")}
+                    style={{ fontSize: 12, color: "var(--text-tertiary)" }}
+                  >
+                    View all <ArrowRight size={13} />
+                  </button>
                 </div>
-              </div>
-            </div>
-
-            <div className="dashboard-panel">
-              <div className="dashboard-panel-header"><h3>Channel Performance</h3></div>
-              <div className="dashboard-panel-body" style={{ padding: "var(--space-lg)" }}>
-                {[
-                  { name: "WhatsApp", count: stats.waCount, color: "#10B981" },
-                  { name: "Instagram", count: stats.igCount, color: "#E1306C" },
-                  { name: "Facebook", count: stats.fbCount, color: "#3B82F6" },
-                  { name: "Telegram", count: stats.tgCount, color: "#06B6D4" },
-                ].map((ch, i) => {
-                  const pct = stats.totalConversations > 0 ? Math.round((ch.count / stats.totalConversations) * 100) : 0;
-                  return (
-                    <div key={ch.name} style={{ marginBottom: i < 3 ? "var(--space-md)" : 0 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                        <span style={{ fontWeight: 600, fontSize: "var(--font-size-sm)" }}>{ch.name}</span>
-                        <span style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)" }}>{ch.count} ({pct}%)</span>
-                      </div>
-                      <div style={{ height: 6, borderRadius: 3, background: "var(--bg-glass)" }}>
-                        <div style={{ height: "100%", borderRadius: 3, width: `${pct}%`, background: ch.color, transition: "width 0.5s ease" }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Popular Products */}
-          {stats.popularProducts.length > 0 && (
-            <div className="dashboard-panel" style={{ marginTop: "var(--space-lg)" }}>
-              <div className="dashboard-panel-header">
-                <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Package size={16} style={{ color: "var(--accent-primary-light)" }} /> Popular Products
-                </h3>
-              </div>
-              <div className="dashboard-panel-body" style={{ padding: "var(--space-md)" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
-                  {stats.popularProducts.map((p, idx) => (
-                    <div key={idx} style={{ padding: 12, borderRadius: 12, background: "var(--bg-glass)", border: "1px solid var(--border-subtle)" }}>
-                      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{p.name}</div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-tertiary)" }}>
-                        <span>{p.units} sold</span>
-                        <strong style={{ color: "var(--accent-green)" }}>{formatCurrency(p.revenue, stats.currency, lang)}</strong>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Bottom Row: Recent Orders + Top Customers */}
-          <div className="dashboard-grid" style={{ marginTop: "var(--space-lg)" }}>
-            <div className="dashboard-panel">
-              <div className="dashboard-panel-header"><h3>Recent Orders</h3></div>
-              <div className="dashboard-panel-body" style={{ padding: 0 }}>
                 <div className="table-scroll-wrapper">
                   <table className="data-table">
-                    <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th>Order</th>
+                        <th>Customer</th>
+                        <th style={{ textAlign: "right" }}>Total</th>
+                        <th style={{ textAlign: "right" }}>Status</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {stats.recentOrders.map((order) => (
-                        <tr key={order.id}>
-                          <td style={{ fontWeight: 600, color: "var(--accent-primary-light)" }}>{order.order_number}</td>
-                          <td>{order.customer?.name || "Unknown"}</td>
-                          <td style={{ fontWeight: 700 }}>{formatCurrency(order.total, order.currency || stats.currency, lang)}</td>
-                          <td>
-                            <span style={{
-                              padding: "3px 10px", borderRadius: 20, fontSize: 10, fontWeight: 600,
-                              background: `${statusColors[order.status] || "#6366F1"}22`, color: statusColors[order.status] || "#6366F1",
-                            }}>
-                              {order.status?.charAt(0).toUpperCase() + order.status?.slice(1)}
+                        <tr key={order.id} onClick={() => router.push("/dashboard/orders")} style={{ cursor: "pointer" }}>
+                          <td style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{order.order_number}</td>
+                          <td style={{ color: "var(--text-secondary)" }}>{order.customer?.name || "Unknown"}</td>
+                          <td style={{ textAlign: "right", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                            {formatCurrency(order.total, order.currency || stats.currency, lang)}
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)", textTransform: "capitalize" }}>
+                              <span style={{ width: 6, height: 6, borderRadius: "50%", background: statusColors[order.status] || "#6366F1" }} />
+                              {order.status}
                             </span>
                           </td>
                         </tr>
                       ))}
                       {stats.recentOrders.length === 0 && (
-                        <tr><td colSpan="4" style={{ textAlign: "center", padding: "var(--space-xl)", color: "var(--text-tertiary)" }}>No orders yet</td></tr>
+                        <tr>
+                          <td colSpan="4" style={{ textAlign: "center", padding: "36px 20px", color: "var(--text-tertiary)", fontSize: 13 }}>
+                            No orders in this period yet.
+                          </td>
+                        </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
               </div>
+
+              {/* Order Pipeline */}
+              <div className="dashboard-panel" style={{ overflow: "hidden" }}>
+                <div className="dashboard-panel-header">
+                  <h3>Fulfillment Pipeline</h3>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)" }}>
+                  {Object.entries(stats.ordersByStatus).map(([status, count], idx) => (
+                    <div
+                      key={status}
+                      style={{
+                        padding: "18px 20px",
+                        borderInlineEnd: idx < 3 ? "1px solid var(--border-subtle)" : "none",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-tertiary)", textTransform: "capitalize", marginBottom: 6 }}>
+                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: statusColors[status] }} />
+                        {status}
+                      </div>
+                      <div style={{ fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: "var(--text-primary)" }}>
+                        {count}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Popular Products */}
+              {stats.popularProducts.length > 0 && (
+                <div className="dashboard-panel" style={{ overflow: "hidden" }}>
+                  <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <h3>Top Products</h3>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => router.push("/dashboard/products")}
+                      style={{ fontSize: 12, color: "var(--text-tertiary)" }}
+                    >
+                      Catalog <ArrowRight size={13} />
+                    </button>
+                  </div>
+                  <div>
+                    {stats.popularProducts.map((p, idx) => (
+                      <div key={idx} className="quiet-list-row">
+                        <div>
+                          <div style={{ fontWeight: 500, fontSize: 13.5, color: "var(--text-primary)" }}>{p.name}</div>
+                          <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{p.units} units sold</div>
+                        </div>
+                        <div style={{ fontWeight: 600, fontSize: 13.5, fontVariantNumeric: "tabular-nums", color: "var(--text-primary)" }}>
+                          {formatCurrency(p.revenue, stats.currency, lang)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="dashboard-panel">
-              <div className="dashboard-panel-header"><h3>Top Customers</h3></div>
-              <div className="dashboard-panel-body" style={{ padding: "var(--space-md)" }}>
-                {stats.topCustomers.map((c, i) => (
-                  <div key={i} style={{
-                    display: "flex", alignItems: "center", gap: "var(--space-md)", padding: "var(--space-sm) var(--space-md)",
-                    borderRadius: 12, marginBottom: 4,
-                    background: i === 0 ? "rgba(99, 102, 241, 0.08)" : "transparent",
-                    border: i === 0 ? "1px solid rgba(99, 102, 241, 0.2)" : "1px solid transparent",
-                  }}>
-                    <div style={{
-                      width: 32, height: 32, borderRadius: "50%", background: i === 0 ? "var(--accent-gradient)" : "var(--bg-glass)",
-                      display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, flexShrink: 0,
-                      color: i === 0 ? "#fff" : "var(--text-secondary)",
-                      border: i > 0 ? "1px solid var(--border-subtle)" : "none",
-                    }}>
-                      {i + 1}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: "var(--font-size-sm)" }}>{c.name}</div>
-                      <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>{c.total_orders || 0} orders · {c.platform || c.channel}</div>
-                    </div>
-                    <div style={{ fontWeight: 800, color: "var(--accent-green)", fontSize: "var(--font-size-sm)" }}>
-                      {formatCurrency(c.total_spent, stats.currency, lang)}
-                    </div>
-                  </div>
-                ))}
-                {stats.topCustomers.length === 0 && (
-                  <p style={{ textAlign: "center", color: "var(--text-tertiary)", padding: "var(--space-xl)" }}>No customers yet</p>
-                )}
+            {/* Context Rail: Channel Share + Top Customers + Activity */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+              {/* Channel Breakdown */}
+              <div className="dashboard-panel">
+                <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <h3>Channel Mix</h3>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => router.push("/dashboard/settings?tab=channels")}
+                    style={{ fontSize: 12, color: "var(--text-tertiary)" }}
+                  >
+                    Manage
+                  </button>
+                </div>
+                <div style={{ padding: "18px 20px", display: "flex", flexDirection: "column", gap: 14 }}>
+                  {[
+                    { name: "WhatsApp", count: stats.waCount, color: "#10B981" },
+                    { name: "Instagram", count: stats.igCount, color: "#E1306C" },
+                    { name: "Facebook", count: stats.fbCount, color: "#3B82F6" },
+                    { name: "Telegram", count: stats.tgCount, color: "#0EA5E9" },
+                  ].map((ch) => {
+                    const pct = stats.totalConversations > 0 ? Math.round((ch.count / stats.totalConversations) * 100) : 0;
+                    return (
+                      <div key={ch.name}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
+                          <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>{ch.name}</span>
+                          <span style={{ color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums" }}>
+                            {ch.count} · {pct}%
+                          </span>
+                        </div>
+                        <div style={{ height: 4, borderRadius: 2, background: "var(--bg-glass-hover)", overflow: "hidden" }}>
+                          <div style={{ height: "100%", borderRadius: 2, width: `${pct}%`, background: ch.color, transition: "width 0.35s ease" }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
+
+              {/* Top Customers */}
+              <div className="dashboard-panel" style={{ overflow: "hidden" }}>
+                <div className="dashboard-panel-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <h3>Top Customers</h3>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => router.push("/dashboard/customers")}
+                    style={{ fontSize: 12, color: "var(--text-tertiary)" }}
+                  >
+                    CRM <ArrowRight size={13} />
+                  </button>
+                </div>
+                <div>
+                  {stats.topCustomers.map((c, i) => (
+                    <div key={i} className="quiet-list-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <div
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: "50%",
+                            background: "var(--bg-tertiary)",
+                            border: "1px solid var(--border-subtle)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            color: "var(--text-secondary)",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {(c.name || "?").charAt(0).toUpperCase()}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 500, fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</div>
+                          <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
+                            {c.total_orders || 0} orders · {c.platform || c.channel || "direct"}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ fontWeight: 600, fontSize: 13, fontVariantNumeric: "tabular-nums", color: "var(--text-primary)" }}>
+                        {formatCurrency(c.total_spent, stats.currency, lang)}
+                      </div>
+                    </div>
+                  ))}
+                  {stats.topCustomers.length === 0 && (
+                    <p style={{ textAlign: "center", color: "var(--text-tertiary)", padding: "28px 16px", fontSize: 13, margin: 0 }}>
+                      No customers yet.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Activity Feed */}
+              <LiveActivityFeed limit={6} />
             </div>
           </div>
         </>

@@ -505,6 +505,29 @@ export async function generateAIReply({
       console.warn("[generateAIReply] FAQ context fetch failed:", e.message);
     }
 
+    // ─── Social Selling / Dynamic Negotiation Guardrails ───
+    let haggleContext = "";
+    try {
+      const { data: haggle } = await getSupabase()
+        .from("social_haggle_settings")
+        .select("is_enabled, max_discount_pct, min_margin_pct, personality_style")
+        .eq("store_id", accountId)
+        .maybeSingle();
+
+      if (haggle) {
+        if (haggle.is_enabled) {
+          haggleContext = `\n\n═══ NEGOTIATION & DISCOUNT GUARDRAILS ═══\n`;
+          haggleContext += `- Negotiation is ENABLED (posture: ${haggle.personality_style || "friendly_negotiator"}).\n`;
+          haggleContext += `- NEVER offer more than ${haggle.max_discount_pct ?? 15}% discount under any circumstance.\n`;
+          haggleContext += `- Maintain at least ${haggle.min_margin_pct ?? 25}% profit margin when negotiating bundles or discounts.\n`;
+        } else {
+          haggleContext = `\n\n═══ NEGOTIATION & DISCOUNT GUARDRAILS ═══\n- Dynamic discounting is PAUSED. Quote catalog prices only; do not invent ad-hoc discounts.\n`;
+        }
+      }
+    } catch {
+      // Optional table — ignore if not migrated
+    }
+
     // 4. Format History — Fix #2: Bump from 6 to 20 messages (Pro+)
     //    Fix #8: For 20+ message conversations, summarize older messages
     const HISTORY_LIMIT = plan === "starter" ? 8 : 20;
@@ -663,7 +686,7 @@ export async function generateAIReply({
       console.warn("[generateAIReply] Scarcity fetch failed:", e.message);
     }
 
-    const fullSystemPrompt = systemPrompt + productContext + customerContext + policyContext + faqContext + afterHoursContext + dialectContext + scarcityContext;
+    const fullSystemPrompt = systemPrompt + productContext + customerContext + policyContext + faqContext + haggleContext + afterHoursContext + dialectContext + scarcityContext;
 
     // 5. Try providers with robust fallback
     const providerChain = buildProviderChain();
