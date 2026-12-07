@@ -6,15 +6,21 @@ import {
   Zap, Star, Crown, ChevronRight, ExternalLink, Smartphone, Building2
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
 import { useToast } from "../components/ToastProvider";
+import { useConfirm } from "../components/ConfirmProvider";
 import { getPlanLimits } from "@/lib/plan-limits";
 import { SAFE_ACCOUNT_FIELDS } from "@/lib/safe-fields";
 
 export default function BillingPage() {
   const toast = useToast();
+  const confirmAction = useConfirm();
+  const { effectiveAccountId, role } = useEffectiveAccount();
   const [account, setAccount] = useState(null);
   const [loading, setLoading] = useState(true);
   const [purchasingPlan, setPurchasingPlan] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [billingCycle, setBillingCycle] = useState("monthly");
   const [usageStats, setUsageStats] = useState({ conversations: 0, aiReplies: 0, products: 0 });
   const [billingAddress, setBillingAddress] = useState({ street: "", city: "", state: "", postal_code: "", country: "EG" });
   const [showAddressForm, setShowAddressForm] = useState(false);
@@ -26,7 +32,8 @@ export default function BillingPage() {
     const fetchAccount = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
-        const { data } = await supabase.from("accounts").select(SAFE_ACCOUNT_FIELDS).eq("id", user.id).single();
+        const acctId = effectiveAccountId || user.id;
+        const { data } = await supabase.from("accounts").select(SAFE_ACCOUNT_FIELDS).eq("id", acctId).single();
         if (data) {
           setAccount(data);
           if (data.billing_address) setBillingAddress(data.billing_address);
@@ -37,10 +44,10 @@ export default function BillingPage() {
         const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
         try {
           const [aiRes, convRes, prodRes, paymentRes] = await Promise.all([
-            supabase.from("rate_limits").select("*", { count: "exact", head: true }).eq("email", user.id).eq("action", "ai_auto_reply").gte("created_at", oneDayAgo),
-            supabase.from("conversations").select("id", { count: "exact", head: true }).eq("account_id", user.id).gte("created_at", thirtyDaysAgo),
-            supabase.from("products").select("id", { count: "exact", head: true }).eq("account_id", user.id),
-            supabase.from("payments").select("*").eq("account_id", user.id).order("created_at", { ascending: false }).limit(10),
+            supabase.from("rate_limits").select("*", { count: "exact", head: true }).eq("email", acctId).eq("action", "ai_auto_reply").gte("created_at", oneDayAgo),
+            supabase.from("conversations").select("id", { count: "exact", head: true }).eq("account_id", acctId).gte("created_at", thirtyDaysAgo),
+            supabase.from("products").select("id", { count: "exact", head: true }).eq("account_id", acctId),
+            supabase.from("payments").select("*").eq("account_id", acctId).not("plan_purchased", "is", null).order("created_at", { ascending: false }).limit(20),
           ]);
           setUsageStats({
             aiReplies: aiRes.count || 0,
@@ -53,9 +60,14 @@ export default function BillingPage() {
       setLoading(false);
     };
     fetchAccount();
-  }, [supabase]);
+  }, [supabase, effectiveAccountId]);
 
   const handleSubscribe = async (planId) => {
+    if (role !== "owner") {
+      toast.error("Only the workspace owner can manage subscription billing.");
+      return;
+    }
+    const targetPlanId = billingCycle === "annual" ? `${planId}_annual` : planId;
     setPurchasingPlan(planId);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -67,19 +79,49 @@ export default function BillingPage() {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${session.access_token}`
         },
-        body: JSON.stringify({ plan_id: planId })
+        body: JSON.stringify({ plan_id: targetPlanId })
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to create payment");
 
-      // Hard redirect to Paymob
       if (data.url) {
         window.location.href = data.url;
       }
     } catch (err) {
       toast.error("Billing Error: " + err.message);
       setPurchasingPlan(null);
+    }
+  };
+
+  const handleCancelSubscription = async () => {
+    if (role !== "owner") {
+      toast.error("Only the workspace owner can cancel the subscription.");
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: "Cancel Subscription?",
+      message: "Your workspace will keep access until the end of the current billing period. You can resubscribe at any time.",
+      confirmText: "Cancel Subscription",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    setCancelling(true);
+    try {
+      const res = await fetch("/api/payments/cancel-subscription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "merchant_requested" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to cancel subscription");
+      setAccount((prev) => prev ? { ...prev, plan_status: data.plan_status } : prev);
+      toast.success("Subscription cancellation scheduled. Access remains active until period end.");
+    } catch (err) {
+      toast.error(err.message || "Failed to cancel subscription");
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -208,13 +250,47 @@ export default function BillingPage() {
           </div>
 
           {/* Plans Comparison */}
-          <h3 style={{ fontWeight: 700, marginBottom: "var(--space-lg)" }}>Change Plan</h3>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: "var(--space-lg)" }}>
+            <h3 style={{ fontWeight: 700, margin: 0 }}>Change Plan</h3>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "inline-flex", background: "var(--bg-glass)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-full)", padding: 3 }}>
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle("monthly")}
+                  className={`btn btn-sm ${billingCycle === "monthly" ? "btn-primary" : "btn-ghost"}`}
+                  style={{ borderRadius: "var(--radius-full)", padding: "4px 14px", fontSize: 12 }}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle("annual")}
+                  className={`btn btn-sm ${billingCycle === "annual" ? "btn-primary" : "btn-ghost"}`}
+                  style={{ borderRadius: "var(--radius-full)", padding: "4px 14px", fontSize: 12 }}
+                >
+                  Annual (Save 20%)
+                </button>
+              </div>
+              {role === "owner" && account?.plan_status === "active" && (
+                <button
+                  type="button"
+                  onClick={handleCancelSubscription}
+                  disabled={cancelling}
+                  className="btn btn-secondary btn-sm"
+                  style={{ color: "var(--accent-red)", borderColor: "rgba(239, 68, 68, 0.3)" }}
+                >
+                  {cancelling ? "Cancelling..." : "Cancel Subscription"}
+                </button>
+              )}
+            </div>
+          </div>
           <div style={{
-            display: "grid", gridTemplateColumns: "repeat(3, 1fr)",
+            display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
             gap: "var(--space-lg)", marginBottom: "var(--space-2xl)",
           }}>
             {plans.map((plan, i) => {
               const isCurrent = plan.name === currentPlanName;
+              const displayPrice = billingCycle === "annual" ? Math.round(plan.price * 12 * 0.8) : plan.price;
               return (
                 <div key={i} className="glass-card" style={{
                   padding: "var(--space-xl)",
@@ -223,7 +299,7 @@ export default function BillingPage() {
                   position: "relative",
                 }}>
                   {plan.popular && (
-                    <div style={{ position: "absolute", top: "var(--space-md)", right: "var(--space-md)" }}>
+                    <div style={{ position: "absolute", top: "var(--space-md)", insetInlineEnd: "var(--space-md)" }}>
                       <span className="badge badge-primary">Popular</span>
                     </div>
                   )}
@@ -231,9 +307,9 @@ export default function BillingPage() {
                     {plan.name}
                   </div>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 4, marginBottom: "var(--space-lg)" }}>
-                    <span style={{ fontSize: "var(--font-size-4xl)", fontWeight: 900, lineHeight: 1 }}>{plan.price}</span>
+                    <span style={{ fontSize: "var(--font-size-4xl)", fontWeight: 900, lineHeight: 1 }}>{displayPrice.toLocaleString()}</span>
                     <span style={{ fontSize: "var(--font-size-sm)", fontWeight: 700, color: "var(--text-secondary)" }}>{plan.currency}</span>
-                    <span style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", marginLeft: 2 }}>/mo</span>
+                    <span style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", marginInlineStart: 2 }}>{billingCycle === "annual" ? "/yr" : "/mo"}</span>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-sm)", marginBottom: "var(--space-xl)" }}>
                     {plan.features.map((f, j) => (

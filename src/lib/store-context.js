@@ -6,63 +6,68 @@ const StoreContext = createContext(null);
 
 const STORAGE_KEY = "sellora_current_store_id";
 
+function getSavedStoreId() {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 export function StoreProvider({ children }) {
-  const [currentStoreId, setCurrentStoreId] = useState(null);
+  const [currentStoreId, setCurrentStoreId] = useState(getSavedStoreId);
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Load current store ID from localStorage on mount
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        setCurrentStoreId(saved);
-      }
-    } catch (e) {
-      // localStorage not available
-    }
-  }, []);
-
-  // Fetch stores list
   const fetchStores = useCallback(async () => {
     try {
       const res = await fetch("/api/stores");
       if (res.ok) {
         const data = await res.json();
-        setStores(data.stores || []);
+        const list = data.stores || [];
+        setStores(list);
 
-        // If no current store is selected, try to pick the first one
-        if (!currentStoreId && data.stores?.length > 0) {
-          const savedId = localStorage.getItem(STORAGE_KEY);
-          const defaultStore = savedId
-            ? data.stores.find((s) => s.id === savedId)
-            : null;
-          const storeToSelect = defaultStore || data.stores[0];
-          setCurrentStoreId(storeToSelect.id);
-          try {
-            localStorage.setItem(STORAGE_KEY, storeToSelect.id);
-          } catch (e) { /* ignore */ }
+        if (list.length > 0) {
+          setCurrentStoreId((prev) => {
+            if (prev && list.some((s) => s.id === prev)) return prev;
+            const savedId = getSavedStoreId();
+            const matched = savedId ? list.find((s) => s.id === savedId) : null;
+            const selected = matched || list[0];
+            try {
+              window.localStorage.setItem(STORAGE_KEY, selected.id);
+            } catch {
+              // ignore
+            }
+            return selected.id;
+          });
         }
       }
     } catch (e) {
       console.error("Failed to fetch stores:", e);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }, [currentStoreId]);
+  }, []);
 
   useEffect(() => {
-    fetchStores();
+    let active = true;
+    (async () => {
+      if (active) await fetchStores();
+    })();
+    return () => {
+      active = false;
+    };
   }, [fetchStores]);
 
   const switchStore = useCallback((storeId) => {
     setCurrentStoreId(storeId);
     try {
-      localStorage.setItem(STORAGE_KEY, storeId);
-    } catch (e) { /* ignore */ }
-    // Dispatch a custom event so other components can react
-    window.dispatchEvent(
-      new CustomEvent("store-changed", { detail: { storeId } })
-    );
+      window.localStorage.setItem(STORAGE_KEY, storeId);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent("store-changed", { detail: { storeId } }));
   }, []);
 
   const currentStore = stores.find((s) => s.id === currentStoreId) || null;
@@ -82,7 +87,6 @@ export function StoreProvider({ children }) {
 export function useCurrentStore() {
   const ctx = useContext(StoreContext);
   if (!ctx) {
-    // Return a safe default when used outside of StoreProvider
     return {
       currentStoreId: null,
       currentStore: null,

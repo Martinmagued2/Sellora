@@ -511,7 +511,7 @@ function SignupForm() {
               <label className="form-label">Email</label>
               <div className="auth-input-wrapper">
                 <Mail size={16} className="auth-input-icon" />
-                <input type="email" name="email" className="auth-input" placeholder="you@example.com" required id="signup-email" />
+                <input type="email" name="email" className="auth-input" placeholder="you@example.com" required id="signup-email" defaultValue={searchParams.get("email") || ""} />
               </div>
             </div>
 
@@ -558,7 +558,7 @@ function SignupForm() {
           </form>
 
           <p className="auth-terms">
-            By signing up, you agree to our <a href="mailto:support@sellora.app?subject=Terms of Service">Terms of Service</a> and <a href="mailto:support@sellora.app?subject=Privacy Policy">Privacy Policy</a>
+            By signing up, you agree to our <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</Link> and <Link href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>
           </p>
 
           <p className="auth-footer">

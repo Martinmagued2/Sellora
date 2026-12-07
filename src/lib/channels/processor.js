@@ -14,6 +14,7 @@ import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { getPlanLimits } from "@/lib/plan-limits";
 import { dispatchWebhook } from "@/lib/webhooks";
 import { decryptToken } from "@/lib/token-encryption";
+import { executeMatchingFlows } from "@/lib/automation/flow-engine";
 import {
   isAiPaused,
   showTypingIndicator,
@@ -515,6 +516,58 @@ export async function processIncomingMessage({
         // Greeting failure should not block the pipeline
         console.warn("Auto-greeting failed:", greetingErr.message);
       }
+    }
+
+    // ─── 8.5. Run Automation Studio Flows (keyword & new_conversation triggers) ───
+    try {
+      const flowEventBase = {
+        channel,
+        text: text || "",
+        conversationId: conversation?.id,
+        customerId: customer?.id,
+        customerTags: customer?.tags || [],
+      };
+      const sendFlowReply = async (replyText) => {
+        if (!replyText) return;
+        let delivered = false;
+        try {
+          if (channel === "telegram" || channel === "email") {
+            delivered = await deliverToTelegramOrEmail(channel, account.id, senderId, replyText);
+          } else if (channel === "whatsapp") {
+            const waTok = account.whatsapp_access_token ? decryptToken(account.whatsapp_access_token) : null;
+            if (waTok && account.whatsapp_phone_number_id) {
+              await sendWhatsAppMessage({ to: senderId, message: replyText, phoneNumberId: account.whatsapp_phone_number_id, accessToken: waTok });
+              delivered = true;
+            }
+          } else {
+            const resolved = accessToken ? { accessToken, pageId } : await resolveChannelToken(account.id, channel);
+            if (resolved.accessToken && resolved.pageId) {
+              await sendMessage({ recipientId: senderId, message: replyText, pageId: resolved.pageId, accessToken: resolved.accessToken });
+              delivered = true;
+            }
+          }
+        } catch (flowDeliveryErr) {
+          console.warn("[PROCESSOR] Flow reply delivery failed:", flowDeliveryErr.message);
+        }
+        await getSupabase().from("messages").insert({
+          conversation_id: conversation.id,
+          account_id: account.id,
+          direction: "outgoing",
+          content: replyText,
+          type: "text",
+          is_ai: false,
+          delivery_status: delivered ? "delivered" : "failed",
+        }).catch(() => {});
+      };
+
+      if (text) {
+        await executeMatchingFlows(account.id, { ...flowEventBase, triggerType: "keyword" }, { sendReply: sendFlowReply });
+      }
+      if (isNewConversation) {
+        await executeMatchingFlows(account.id, { ...flowEventBase, triggerType: "new_conversation" }, { sendReply: sendFlowReply });
+      }
+    } catch (flowErr) {
+      console.warn("[PROCESSOR] Automation flow execution error (non-fatal):", flowErr.message);
     }
 
     // ─── 9. Check FAQ auto-replies first, then keyword auto-replies ───

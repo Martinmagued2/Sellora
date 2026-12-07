@@ -301,7 +301,39 @@ export default function InteractiveSandbox() {
             ))}
           </div>
 
-          
+          {/* Custom Customer Inquiry Form */}
+          <form onSubmit={handleCustomSubmit} style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+            <span style={{ fontSize: "11px", fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              {u.or}
+            </span>
+            <div style={{ display: "flex", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
+              <input
+                type="text"
+                value={customInput}
+                onChange={(e) => setCustomInput(e.target.value)}
+                placeholder={u.placeholder}
+                style={{
+                  flex: 1,
+                  padding: "10px 14px",
+                  borderRadius: "10px",
+                  background: "rgba(255, 255, 255, 0.04)",
+                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                  color: "var(--text-primary)",
+                  fontSize: "13px",
+                  outline: "none",
+                }}
+              />
+              <button
+                type="submit"
+                disabled={!customInput.trim()}
+                className="btn-designer-primary"
+                style={{ padding: "10px 16px", borderRadius: "10px", fontSize: "13px", opacity: customInput.trim() ? 1 : 0.5 }}
+                aria-label="Send custom message"
+              >
+                <Send size={15} />
+              </button>
+            </div>
+          </form>
 
           {/* Backend Actions Real-Time Log */}
           <div style={{ marginTop: "16px", background: "rgba(0, 0, 0, 0.6)", border: "1px solid rgba(255, 255, 255, 0.08)", borderRadius: "12px", padding: "16px" }}>

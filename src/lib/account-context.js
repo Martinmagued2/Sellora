@@ -18,9 +18,9 @@ export function EffectiveAccountProvider({ children }) {
   const [effectiveAccountId, setEffectiveAccountId] = useState(null);
   const [role, setRole] = useState("owner");
   const [loading, setLoading] = useState(true);
-  const supabase = createClient();
 
   useEffect(() => {
+    const supabase = createClient();
     const resolve = async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();

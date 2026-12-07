@@ -22,6 +22,6 @@ export async function POST(req) {
 
     return NextResponse.json({ success: true, message: "Subscribed!" });
   } catch (e) {
-    return NextResponse.json({ success: true, message: "Subscribed!" });
+    return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
   }
 }

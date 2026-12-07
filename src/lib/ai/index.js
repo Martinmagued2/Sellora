@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { generateText } from "ai";
+import { generateText, stepCountIs } from "ai";
 import { routeMessage } from "./router";
 import { createSalesTools, createSupportTools } from "./tools";
 import { createCartTools, createCustomerMemoryTools } from "./cart-tools";
@@ -694,7 +694,7 @@ export async function generateAIReply({
             system: fullSystemPrompt,
             messages: formattedMessages,
             tools: tools,
-            maxSteps: plan === "starter" ? 2 : 4,
+            stopWhen: stepCountIs(plan === "starter" ? 2 : 4),
           });
           text = result.text;
           toolCalls = result.toolCalls;
@@ -720,7 +720,7 @@ export async function generateAIReply({
           model: provider.model,
           system: fullSystemPrompt,
           messages: formattedMessages,
-          maxSteps: 1,
+          stopWhen: stepCountIs(1),
         });
         text = result.text;
         if (text && text.trim()) {

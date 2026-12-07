@@ -291,6 +291,10 @@ function LoginContent() {
             </div>
           </form>
 
+          <p className="auth-terms">
+            By logging in, you agree to our <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</Link> and <Link href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>
+          </p>
+
           <p className="auth-footer">
             Don&apos;t have an account?{" "}
             <Link href="/signup">Start free trial</Link>

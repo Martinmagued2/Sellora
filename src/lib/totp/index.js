@@ -179,6 +179,9 @@ function calculateTOTP(secret, timeStep) {
 function verifyTOTP(secret, code, window = 1, lastUsedTimeStep = null) {
   if (!secret || !code) return { valid: false, timeStep: null };
 
+  const cleanCode = String(code).replace(/\s+/g, "");
+  if (!cleanCode) return { valid: false, timeStep: null };
+
   // Decrypt the secret if it's encrypted
   const decryptedSecret = decryptSecret(secret);
 
@@ -194,8 +197,8 @@ function verifyTOTP(secret, code, window = 1, lastUsedTimeStep = null) {
 
     const testCode = calculateTOTP(decryptedSecret, testStep);
     // 🔒 SECURITY: Constant-time comparison to prevent timing attacks
-    if (testCode.length === code.length &&
-        crypto.timingSafeEqual(Buffer.from(testCode, 'utf8'), Buffer.from(code, 'utf8'))) {
+    if (testCode.length === cleanCode.length &&
+        crypto.timingSafeEqual(Buffer.from(testCode, 'utf8'), Buffer.from(cleanCode, 'utf8'))) {
       return { valid: true, timeStep: testStep };
     }
   }
@@ -229,6 +232,9 @@ function buildOtpauthUrl(secret, email, issuer = "Sellora") {
   const params = new URLSearchParams({
     secret: secret,
     issuer: issuer,
+    algorithm: "SHA1",
+    digits: "6",
+    period: "30",
   });
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(email)}?${params.toString()}`;
 }

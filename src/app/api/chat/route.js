@@ -1,8 +1,9 @@
-import { streamText } from "ai";
+import { streamText, stepCountIs } from "ai";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createCopilotTools } from "@/lib/ai/copilot-tools";
 import { getPlanLimits } from "@/lib/plan-limits";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 import { createClient } from "@supabase/supabase-js";
 import { buildStreamingProviderChain, recordKeyFailure, recordKeySuccess } from "@/lib/ai/provider-chain";
 import { checkAiChatRateLimit } from "@/lib/distributed-rate-limit";
@@ -51,10 +52,13 @@ export async function POST(req) {
 
     const body = await req.json();
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
     const { data: account, error: accountError } = await getAdminClient()
       .from("accounts")
       .select("plan, business_name, country, currency")
-      .eq("id", user.id)
+      .eq("id", acctId)
       .single();
 
     if (accountError) {
@@ -472,7 +476,7 @@ MOST IMPORTANT: You MUST ALWAYS generate a text response. Even if you call tools
       return Response.json({ error: 'AI is not configured. Please add GROQ_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY to your .env.local file. Visit /api/ai/status for diagnostics.' }, { status: 500 });
     }
 
-    const tools = createCopilotTools(user.id);
+    const tools = createCopilotTools(acctId);
 
     // ─── Use streamText for proper streaming with useChat ───
     // streamText produces the correct stream format that the useChat hook
@@ -492,9 +496,9 @@ MOST IMPORTANT: You MUST ALWAYS generate a text response. Even if you call tools
         console.log(`[ChatAPI] Trying ${providerEntry.name}...`);
         const result = await streamText({
           model: providerEntry.model,
-          maxSteps: 5,
-          temperature: 0.7,  // Raised from 0.2 — more natural, detailed responses
-          maxTokens: 2000,   // Allow detailed responses (was defaulting too low)
+          stopWhen: stepCountIs(5),
+          temperature: 0.7,
+          maxOutputTokens: 2000,
           system: systemPrompt,
           messages: coreMessages,
           tools,
@@ -530,9 +534,9 @@ MOST IMPORTANT: You MUST ALWAYS generate a text response. Even if you call tools
       try {
         const result = await streamText({
           model: providerEntry.model,
-          maxSteps: 1,
-          temperature: 0.7,  // Raised from 0.2
-          maxTokens: 2000,
+          stopWhen: stepCountIs(1),
+          temperature: 0.7,
+          maxOutputTokens: 2000,
           system: systemPrompt,
           messages: coreMessages,
         });

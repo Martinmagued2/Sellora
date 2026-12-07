@@ -264,8 +264,9 @@ export async function POST(req) {
         const nextEnd = new Date(baseDate);
         nextEnd.setDate(nextEnd.getDate() + addedDays);
 
+        const normalizedPlan = String(paymentRecord.plan_purchased || "starter").replace(/_annual$/, "");
         await getSupabaseAdmin().from("accounts").update({
-          plan: paymentRecord.plan_purchased,
+          plan: normalizedPlan,
           plan_status: "active",
           subscription_started_at: now.toISOString(),
           subscription_ends_at: nextEnd.toISOString(),

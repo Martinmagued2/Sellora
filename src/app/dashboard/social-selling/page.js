@@ -6,10 +6,14 @@ import {
   CheckCircle, Sliders, ShoppingBag, ArrowUpRight, Loader2
 } from 'lucide-react';
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
+import { useCurrentStore } from "@/lib/store-context";
 import { useToast } from "../components/ToastProvider";
 
 export default function SocialSellingPage() {
   const toast = useToast();
+  const { effectiveAccountId } = useEffectiveAccount();
+  const { currentStoreId } = useCurrentStore();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isEnabled, setIsEnabled] = useState(true);
@@ -17,8 +21,13 @@ export default function SocialSellingPage() {
   const [minMargin, setMinMargin] = useState(25);
   const [personality, setPersonality] = useState('friendly_negotiator');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [storeSlug, setStoreSlug] = useState('');
+  const [sampleProduct, setSampleProduct] = useState(null);
 
-  const sampleCheckoutLink = 'https://sellora.store/checkout/fast?bundle=silk_shirt&discount=HAGGLE12';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://sellorachat.com';
+  const sampleCheckoutLink = storeSlug
+    ? `${origin}/store/${storeSlug}?discount=HAGGLE${Math.min(maxDiscount, 12)}`
+    : `${origin}/dashboard/stores`;
 
   useEffect(() => {
     const loadHaggleSettings = async () => {
@@ -26,19 +35,23 @@ export default function SocialSellingPage() {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
+        const acctId = effectiveAccountId || user.id;
+        const targetStoreKey = currentStoreId || acctId;
 
-        const { data } = await supabase
-          .from('social_haggle_settings')
-          .select('*')
-          .limit(1)
-          .single();
+        const [haggleRes, storeRes, prodRes] = await Promise.all([
+          supabase.from('social_haggle_settings').select('*').eq('store_id', targetStoreKey).maybeSingle(),
+          supabase.from('stores').select('slug').eq('account_id', acctId).limit(1).maybeSingle(),
+          supabase.from('products').select('name, price').eq('account_id', acctId).eq('status', 'active').limit(1).maybeSingle(),
+        ]);
 
-        if (data) {
-          setIsEnabled(data.is_enabled ?? true);
-          setMaxDiscount(data.max_discount_pct ?? 15);
-          setMinMargin(data.min_margin_pct ?? 25);
-          setPersonality(data.personality_style || 'friendly_negotiator');
+        if (haggleRes.data) {
+          setIsEnabled(haggleRes.data.is_enabled ?? true);
+          setMaxDiscount(haggleRes.data.max_discount_pct ?? 15);
+          setMinMargin(haggleRes.data.min_margin_pct ?? 25);
+          setPersonality(haggleRes.data.personality_style || 'friendly_negotiator');
         }
+        if (storeRes.data?.slug) setStoreSlug(storeRes.data.slug);
+        if (prodRes.data) setSampleProduct(prodRes.data);
       } catch (err) {
         console.log("No existing haggle settings found, using defaults");
       } finally {
@@ -46,7 +59,7 @@ export default function SocialSellingPage() {
       }
     };
     loadHaggleSettings();
-  }, []);
+  }, [effectiveAccountId, currentStoreId]);
 
   const handleSaveHaggleSettings = async (newEnabled, newMax, newMargin, newPersona) => {
     try {
@@ -54,18 +67,21 @@ export default function SocialSellingPage() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
+      const targetStoreKey = currentStoreId || effectiveAccountId || user.id;
 
-      await supabase.from('social_haggle_settings').upsert({
-        store_id: user.id,
+      const { error } = await supabase.from('social_haggle_settings').upsert({
+        store_id: targetStoreKey,
         is_enabled: newEnabled,
         max_discount_pct: newMax,
         min_margin_pct: newMargin,
         personality_style: newPersona
       });
+      if (error) throw error;
 
-      toast?.info("Haggle settings updated live!");
+      toast?.success("Haggle settings saved!");
     } catch (err) {
       console.error("Save error:", err);
+      toast?.error("Failed to save haggle settings");
     } finally {
       setSaving(false);
     }

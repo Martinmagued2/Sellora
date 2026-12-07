@@ -278,7 +278,7 @@ function SVGHexGrid() {
         Array.from({ length: cols }, (_, col) => {
           const cx = col * hexW * 0.75 + 30;
           const cy = row * hexH + (col % 2 === 1 ? hexH / 2 : 0) + 30;
-          const opacity = 0.03 + Math.random() * 0.04;
+          const opacity = 0.03 + (((row * cols + col) % 5) * 0.008);
           return (
             <polygon
               key={`${row}-${col}`}
@@ -432,10 +432,24 @@ export default function Home() {
   const [openFaq, setOpenFaq] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [ctaEmail, setCtaEmail] = useState("");
+  const [footerEmail, setFooterEmail] = useState("");
+  const [footerSubState, setFooterSubState] = useState({ status: "idle", message: "" });
   const [cursorGlow, setCursorGlow] = useState({ x: 0, y: 0, visible: false });
+  const langMenuRef = useRef(null);
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { lang, setLang, t } = useLanguage();
+
+  useEffect(() => {
+    const onOutsideClick = (e) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutsideClick);
+    return () => document.removeEventListener("mousedown", onOutsideClick);
+  }, []);
 
   useEffect(() => { const h = () => setIsScrolled(window.scrollY > 50); window.addEventListener("scroll", h); return () => window.removeEventListener("scroll", h); }, []);
 
@@ -513,7 +527,7 @@ export default function Home() {
             <button className="navbar-icon-btn" onClick={toggleTheme} aria-label="Toggle theme">
               {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            <div className="lang-switcher" style={{ position: "relative" }}>
+            <div className="lang-switcher" ref={langMenuRef} style={{ position: "relative" }}>
               <button className="navbar-icon-btn" onClick={() => setLangMenuOpen(!langMenuOpen)} aria-label="Change language">
                 <Globe size={18} /><span style={{ fontSize: "var(--font-size-xs)", marginLeft: 4 }}>{lang.toUpperCase()}</span>
               </button>
@@ -525,10 +539,10 @@ export default function Home() {
                 </div>
               )}
             </div>
-            <button className="navbar-login" onClick={() => router.push('/login')}>{t("nav_login")}</button>
-            <button className="btn btn-primary btn-sm" onClick={() => router.push('/signup')}>{t("nav_get_started")} <ArrowRight size={14} /></button>
+            <Link href="/login" className="navbar-login">{t("nav_login")}</Link>
+            <Link href="/signup" className="btn btn-primary btn-sm">{t("nav_get_started")} <ArrowRight size={14} /></Link>
           </div>
-          <button className="navbar-mobile-toggle" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+          <button type="button" className="navbar-mobile-toggle" onClick={() => setMobileMenuOpen(!mobileMenuOpen)} aria-label="Toggle menu">
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
         </div>
@@ -543,6 +557,30 @@ export default function Home() {
             <a href="#pricing" className="mobile-menu-link" onClick={() => setMobileMenuOpen(false)}>{t("nav_pricing")}</a>
             <a href="#faq" className="mobile-menu-link" onClick={() => setMobileMenuOpen(false)}>{t("nav_faq")}</a>
             <div className="mobile-menu-actions">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {["en", "ar", "fr"].map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setLang(code)}
+                      className={`btn btn-sm ${lang === code ? "btn-primary" : "btn-secondary"}`}
+                      style={{ padding: "6px 10px", fontSize: 12 }}
+                    >
+                      {code.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={toggleTheme}
+                  aria-label="Toggle theme"
+                  style={{ padding: "6px 12px" }}
+                >
+                  {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+                </button>
+              </div>
               <button className="btn btn-secondary" style={{ width: "100%", justifyContent: "center" }} onClick={() => { setMobileMenuOpen(false); router.push("/login"); }}>{t("nav_login")}</button>
               <button className="btn btn-primary" style={{ width: "100%", justifyContent: "center" }} onClick={() => { setMobileMenuOpen(false); router.push("/signup"); }}>{t("nav_get_started")} <ArrowRight size={14} /></button>
             </div>
@@ -573,7 +611,7 @@ export default function Home() {
       </section>
 
       {/* ===== 5 CHANNELS SHOWCASE — BOUNCE CARDS ===== */}
-      <section className="section" style={{ background: "var(--bg-primary)", overflow: "hidden" }}>
+      <section className="section" id="channels" style={{ background: "var(--bg-primary)", overflow: "hidden" }}>
         <div className="section-inner" style={{ textAlign: "center" }}>
           <div className="section-header animate-on-scroll" style={{ marginBottom: 40 }}>
             <span className="badge badge-primary" style={{ marginBottom: 16 }}><MessageSquare size={12} /> Unified Inbox</span>
@@ -606,7 +644,7 @@ export default function Home() {
             />
           </div>
 
-          <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap", marginTop: 20 }}>
+          <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap", marginTop: 48, position: "relative", zIndex: 20 }}>
             {[
               { name: "WhatsApp", color: "#25D366" },
               { name: "Instagram", color: "#E1306C" },
@@ -630,40 +668,59 @@ export default function Home() {
         <InteractiveSandbox />
       </section>
 
-      {/* ===== AI CAPABILITIES — SCROLL CARD SWAP ===== */}
-      <section id="features" style={{ position: "relative", background: "var(--bg-primary)" }}>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: "80px", paddingBottom: "40px" }}>
-          <span className="badge badge-green" style={{ marginBottom: 16 }}><Sparkles size={12} /> Automated Workflows</span>
-          <h2 className="section-title-reveal" style={{ fontSize: "2.5rem", marginBottom: "10px" }}>Everything Sellora <span className="text-gradient-static">Automates</span></h2>
-          <p style={{ color: "var(--text-secondary)", maxWidth: "600px", textAlign: "center" }}>Scroll to explore how Sellora handles every stage of your social e-commerce business autonomously.</p>
-        </div>
+      {/* ===== AI CAPABILITIES — CLEAN BENTO GRID ===== */}
+      <section className="section" id="features" style={{ position: "relative", background: "var(--bg-primary)", padding: "80px 0" }}>
+        <div className="section-inner">
+          <div className="section-header" style={{ marginBottom: 48 }}>
+            <span className="badge badge-green" style={{ marginBottom: 16 }}><Sparkles size={12} /> Automated Workflows</span>
+            <h2>Everything Sellora <span className="text-gradient-static">Automates</span></h2>
+            <p style={{ color: "var(--text-secondary)", maxWidth: "620px", margin: "0 auto" }}>
+              Explore how Sellora handles every stage of your social e-commerce business autonomously — from first DM to confirmed delivery.
+            </p>
+          </div>
 
-        <ScrollCardSwap
-          width={450}
-          height={350}
-          cardDistance={50}
-          verticalDistance={60}
-          skewAmount={5}
-          easing="elastic"
-        >
-          {aiCapabilities.map((cap, i) => (
-            <ScrollCard key={i}>
-              <div style={{ padding: "40px", display: "flex", flexDirection: "column", justifyContent: "center", height: "100%", color: "white" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "24px" }}>
-                  <div style={{ width: 56, height: 56, borderRadius: 16, background: "linear-gradient(135deg, rgba(108,92,231,0.2), rgba(168,85,247,0.1))", display: "flex", alignItems: "center", justifyContent: "center", color: "#a855f7" }}>
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+            gap: "20px",
+          }}>
+            {aiCapabilities.map((cap, i) => (
+              <div
+                key={i}
+                className="designer-card"
+                style={{
+                  padding: "28px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "14px",
+                  position: "relative",
+                  overflow: "hidden",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <div style={{
+                    width: 48, height: 48, borderRadius: 12,
+                    background: "rgba(99, 102, 241, 0.14)",
+                    border: "1px solid rgba(99, 102, 241, 0.28)",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    color: "var(--accent-primary-light)",
+                  }}>
                     {cap.icon}
                   </div>
-                  <h3 style={{ fontSize: "24px", fontWeight: 800, margin: 0 }}>{cap.title}</h3>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-tertiary)", fontFamily: "monospace" }}>
+                    0{i + 1} / 0{aiCapabilities.length}
+                  </span>
                 </div>
-                <p style={{ fontSize: "17px", lineHeight: 1.6, color: "rgba(255,255,255,0.8)", margin: 0 }}>{cap.desc}</p>
-                <div style={{ marginTop: "auto", paddingTop: "24px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: "14px", color: "rgba(255,255,255,0.4)" }}>Capability {i + 1} of {aiCapabilities.length}</span>
-                  <span style={{ fontSize: "40px", fontWeight: 800, color: "rgba(108,92,231,0.1)" }}>0{i + 1}</span>
-                </div>
+                <h3 style={{ fontSize: "19px", fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>
+                  {cap.title}
+                </h3>
+                <p style={{ fontSize: "14px", lineHeight: 1.65, color: "var(--text-secondary)", margin: 0 }}>
+                  {cap.desc}
+                </p>
               </div>
-            </ScrollCard>
-          ))}
-        </ScrollCardSwap>
+            ))}
+          </div>
+        </div>
       </section>
 
       {/* ===== ROI CALCULATOR ===== */}
@@ -687,10 +744,7 @@ export default function Home() {
           </div>
           <div className="pricing-grid">
             {pricingPlans.map((plan, i) => (
-              <motion.div key={i} className={`glass-card pricing-card ${plan.featured ? "featured" : ""}`}
-                initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.15 }}
-                whileHover={{ y: -5, transition: { duration: 0.2 } }}
-              >
+              <div key={i} className={`glass-card pricing-card ${plan.featured ? "featured" : ""}`}>
                 {plan.featured && (
                   <div className="pricing-popular"><span className="badge badge-primary">Most Popular</span></div>
                 )}
@@ -700,14 +754,21 @@ export default function Home() {
                 <div className="pricing-desc">{plan.desc}</div>
                 <div className="pricing-price">
                   <span className="pricing-amount">{plan.price}</span>
-                  <span className="pricing-currency" style={{ fontSize: "var(--font-size-xl)", fontWeight: 700, alignSelf: "baseline", marginBottom: 2 }}>{lang === "en" ? " EGP" : " جنيه"}</span>
+                  <span className="pricing-currency" style={{ fontSize: "var(--font-size-xl)", fontWeight: 700, alignSelf: "baseline", marginBottom: 2 }}>{lang === "ar" ? " ج.م" : " EGP"}</span>
                   <span className="pricing-period">/month</span>
                 </div>
                 <div className="pricing-features">
                   {plan.features.map((f, j) => (<div key={j} className="pricing-feature"><div className="pricing-feature-check"><Check size={12} /></div>{f}</div>))}
                 </div>
-                <button className={`btn ${plan.featured ? "btn-primary" : "btn-secondary"} btn-lg`} id={`pricing-cta-${i}`} onClick={() => router.push('/signup')}>{plan.cta}</button>
-              </motion.div>
+                <Link
+                  href={`/signup?plan=${plan.name.toLowerCase()}&billing=${isAnnual ? "annual" : "monthly"}`}
+                  className={`btn ${plan.featured ? "btn-primary" : "btn-secondary"} btn-lg`}
+                  id={`pricing-cta-${i}`}
+                  style={{ display: "inline-flex", justifyContent: "center" }}
+                >
+                  {plan.cta}
+                </Link>
+              </div>
             ))}
           </div>
         </div>
@@ -724,12 +785,42 @@ export default function Home() {
             <h2 className="section-title-reveal">{t("faq_title_1")} <span className="text-gradient-static">{t("faq_title_2")}</span></h2>
           </div>
           <div className="faq-list">
-            {faqs.map((faq, i) => (
-              <div key={i} className={`faq-item ${openFaq === i ? "open" : ""}`}>
-                <button className="faq-question" onClick={() => setOpenFaq(openFaq === i ? null : i)} id={`faq-${i}`}>{faq.q}<Plus size={18} className="faq-icon" /></button>
-                <div className="faq-answer"><p>{faq.a}</p></div>
-              </div>
-            ))}
+            {faqs.map((faq, i) => {
+              const isOpen = openFaq === i;
+              return (
+                <div key={i} className={`faq-item ${isOpen ? "open" : ""}`}>
+                  <button
+                    type="button"
+                    className="faq-question"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? null : i)}
+                    id={`faq-${i}`}
+                  >
+                    <span>{faq.q}</span>
+                    <Plus
+                      size={18}
+                      className="faq-icon"
+                      style={{
+                        transform: isOpen ? "rotate(45deg)" : "rotate(0deg)",
+                        transition: "transform 0.2s ease",
+                      }}
+                    />
+                  </button>
+                  <div
+                    className="faq-answer"
+                    style={{
+                      maxHeight: isOpen ? "600px" : "0px",
+                      opacity: isOpen ? 1 : 0,
+                      padding: isOpen ? "0 32px 24px" : "0 32px",
+                      overflow: "hidden",
+                      transition: "max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease",
+                    }}
+                  >
+                    <p style={{ margin: 0, color: "var(--text-secondary)", lineHeight: 1.7 }}>{faq.a}</p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -744,12 +835,28 @@ export default function Home() {
             <div className="cta-animated-bg" />
             <h2>Your Next Customer <span className="text-gradient-static">Won&apos;t Wait.</span></h2>
             <p>Start growing with Sellora today. Every minute you wait is a sale your competitor just closed.</p>
-            <div className="cta-form">
-              <input type="email" className="cta-input" placeholder={t("cta_placeholder")} id="cta-email" />
+            <form
+              className="cta-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = ctaEmail.trim();
+                router.push(trimmed ? `/signup?email=${encodeURIComponent(trimmed)}` : "/signup");
+              }}
+            >
+              <input
+                type="email"
+                className="cta-input"
+                placeholder={t("cta_placeholder")}
+                id="cta-email"
+                value={ctaEmail}
+                onChange={(e) => setCtaEmail(e.target.value)}
+              />
               <MagneticButton>
-                <button className="btn btn-primary magnetic-btn" id="cta-submit" onClick={() => router.push('/signup')}>Start Growing with Sellora <ArrowRight size={16} /></button>
+                <button type="submit" className="btn btn-primary magnetic-btn" id="cta-submit">
+                  Start Growing with Sellora <ArrowRight size={16} />
+                </button>
               </MagneticButton>
-            </div>
+            </form>
           </div>
         </div>
       </section>
@@ -765,39 +872,62 @@ export default function Home() {
               </a>
               <p>{t("footer_desc")}</p>
               {/* Email capture */}
-              <div style={{ marginTop: 16, display: "flex", gap: 8, maxWidth: 320 }}>
-                <input
-                  type="email"
-                  placeholder="Enter your email for updates"
-                  id="footer-email-capture"
-                  style={{ flex: 1, padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", fontSize: 13, outline: "none" }}
-                />
-                <button
-                  onClick={async () => {
-                    const email = document.getElementById("footer-email-capture")?.value;
-                    if (!email) return;
-                    try {
-                      await fetch("/api/notifications/email", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ type: "newsletter_signup", email }),
-                      });
-                      const input = document.getElementById("footer-email-capture");
-                      if (input) { input.value = ""; input.placeholder = "✓ Subscribed!"; }
-                    } catch (e) { /* ignore */ }
-                  }}
-                  style={{ padding: "10px 16px", borderRadius: 10, background: "linear-gradient(135deg, #5865F2, #00D2FF)", color: "#fff", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}
-                >
-                  Subscribe
-                </button>
-              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const trimmed = footerEmail.trim();
+                  if (!trimmed || !trimmed.includes("@")) {
+                    setFooterSubState({ status: "error", message: "Please enter a valid email address." });
+                    return;
+                  }
+                  setFooterSubState({ status: "loading", message: "" });
+                  try {
+                    const res = await fetch("/api/newsletter", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ email: trimmed, source: "homepage_footer" }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || "Subscription failed");
+                    setFooterEmail("");
+                    setFooterSubState({ status: "success", message: "Subscribed! We'll keep you updated." });
+                  } catch (err) {
+                    setFooterSubState({ status: "error", message: err.message || "Could not subscribe right now." });
+                  }
+                }}
+                style={{ marginTop: 16, maxWidth: 340 }}
+              >
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="email"
+                    placeholder="Enter your email for updates"
+                    id="footer-email-capture"
+                    value={footerEmail}
+                    onChange={(e) => setFooterEmail(e.target.value)}
+                    style={{ flex: 1, padding: "10px 14px", borderRadius: 10, background: "var(--bg-glass)", border: "1px solid var(--border-medium)", color: "var(--text-primary)", fontSize: 13, outline: "none" }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={footerSubState.status === "loading"}
+                    className="btn btn-primary btn-sm"
+                    style={{ padding: "10px 16px", borderRadius: 10, whiteSpace: "nowrap" }}
+                  >
+                    {footerSubState.status === "loading" ? "..." : "Subscribe"}
+                  </button>
+                </div>
+                {footerSubState.message && (
+                  <div style={{ fontSize: 12, marginTop: 6, color: footerSubState.status === "success" ? "var(--accent-green)" : "var(--accent-red)" }}>
+                    {footerSubState.message}
+                  </div>
+                )}
+              </form>
             </div>
             <div className="footer-col">
               <h4>{t("footer_product")}</h4>
               <a href="#features">{t("footer_features")}</a>
               <a href="#pricing">{t("footer_pricing")}</a>
               <a href="#automated-lifecycle">{t("footer_how")}</a>
-              <a href="#problem">{t("footer_integrations")}</a>
+              <a href="#channels">{t("footer_integrations")}</a>
               <Link href="/api-docs">{t("footer_api")}</Link>
             </div>
             <div className="footer-col">

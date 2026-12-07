@@ -1,9 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
-import { generateText } from "ai";
+import { generateText, stepCountIs } from "ai";
 import { routeMessage } from "./router";
 import { createSalesTools, createSupportTools } from "./tools";
 import { getSalesAgentPrompt, getSupportAgentPrompt, getOrderTrackerAgentPrompt } from "./agents";
 import { buildFullProviderChain, recordKeyFailure, recordKeySuccess } from "./provider-chain";
+import { augmentPromptWithContext } from "./rag";
 
 
 
@@ -68,8 +69,11 @@ export async function simulateChat(accountId, messages) {
 
     const latestMessage = formattedMessages[formattedMessages.length - 1].content;
     
-    // Default to sales for simulator
-    const intent = plan === "starter" ? "sales" : await routeMessage(latestMessage, formattedMessages);
+    // Route to specialized agent (Sales, Support, or Order Tracking)
+    const routeResult = plan === "starter"
+      ? { intent: "sales", sentiment: "neutral" }
+      : await routeMessage(latestMessage, formattedMessages);
+    const intent = typeof routeResult === "string" ? routeResult : (routeResult?.intent || "sales");
 
     let systemPrompt = "";
     switch(intent) {
@@ -137,7 +141,28 @@ export async function simulateChat(accountId, messages) {
       }
     }
 
-    const fullSystemPrompt = systemPrompt + productContext + orderContext;
+    // Also load FAQs, Policies, and RAG Knowledge Base chunks so simulator matches live behavior
+    let knowledgeContext = "";
+    try {
+      const [faqRes, policyRes, ragText] = await Promise.all([
+        getSupabase().from("faqs").select("question, answer").eq("account_id", accountId).eq("is_active", true).limit(15),
+        getSupabase().from("business_policies").select("title, content").eq("account_id", accountId).limit(10),
+        augmentPromptWithContext(latestMessage, accountId).catch(() => ""),
+      ]);
+      if (faqRes.data?.length) {
+        knowledgeContext += `\n\nSTORE FAQs:\n${faqRes.data.map(f => `Q: ${f.question}\nA: ${f.answer}`).join('\n')}`;
+      }
+      if (policyRes.data?.length) {
+        knowledgeContext += `\n\nSTORE POLICIES:\n${policyRes.data.map(p => `• ${p.title}: ${p.content}`).join('\n')}`;
+      }
+      if (ragText) {
+        knowledgeContext += `\n\n${ragText}`;
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    const fullSystemPrompt = systemPrompt + productContext + orderContext + knowledgeContext;
 
     const providerChain = buildProviderChain();
 
@@ -167,7 +192,7 @@ export async function simulateChat(accountId, messages) {
           system: fullSystemPrompt,
           messages: formattedMessages,
           tools: tools,
-          maxSteps: plan === "starter" ? 2 : 4,
+          stopWhen: stepCountIs(plan === "starter" ? 2 : 4),
         });
         text = result.text;
         if (text && text.trim()) {
@@ -190,7 +215,7 @@ export async function simulateChat(accountId, messages) {
           model: provider.model,
           system: fullSystemPrompt,
           messages: formattedMessages,
-          maxSteps: 1,
+          stopWhen: stepCountIs(1),
         });
         text = result.text;
         if (text && text.trim()) {

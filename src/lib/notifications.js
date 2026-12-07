@@ -208,7 +208,7 @@ export async function notify(accountId, params) {
         category,
         priority,
         accountId,
-        url
+        actionUrl
       );
     } catch (e) {
       console.warn("[notify] Email failed:", e.message);
@@ -280,18 +280,35 @@ async function sendPushNotification(db, accountId, title, message, url, priority
 // ─── Email notification ───
 async function sendEmailNotification(to, title, message, category, priority, accountId, url) {
   try {
-    const { sendNotificationEmail, isEmailConfigured } = await import("@/lib/email");
-    if (!isEmailConfigured()) return;
+    const emailMod = await import("@/lib/email");
+    if (!emailMod.isEmailConfigured || !emailMod.isEmailConfigured()) return;
     const priorityLabel = priority === "urgent" ? "🚨 URGENT: " : priority === "high" ? "⚠️ " : "";
-    await sendNotificationEmail({
-      to,
-      title: `${priorityLabel}${title}`,
-      body: message || "",
-      category,
-      accountId,
-      ctaLink: url ? (url.startsWith("http") ? url : `${process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com"}${url}`) : null,
-      ctaLabel: url ? "View Details →" : null,
-    });
+    const subject = `${priorityLabel}${title}`;
+    const ctaLink = url
+      ? (url.startsWith("http") ? url : `${process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com"}${url}`)
+      : null;
+
+    const hasNotifFn = Object.prototype.hasOwnProperty.call(emailMod, "sendNotificationEmail") && typeof emailMod.sendNotificationEmail === "function";
+    if (hasNotifFn) {
+      await emailMod.sendNotificationEmail({
+        to,
+        title: subject,
+        body: message || "",
+        category,
+        accountId,
+        ctaLink,
+        ctaLabel: ctaLink ? "View Details →" : null,
+      });
+    } else if (typeof emailMod.sendCustomEmail === "function") {
+      await emailMod.sendCustomEmail({
+        to,
+        subject,
+        html: `<p>${message || title}</p>${ctaLink ? `<p><a href="${ctaLink}">View Details →</a></p>` : ""}`,
+        category,
+        accountId,
+        templateName: "notification",
+      });
+    }
   } catch (e) {
     console.warn("[NOTIFY] email send failed:", e.message);
   }

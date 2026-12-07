@@ -49,7 +49,7 @@ export async function GET(req) {
     }
 
     // Rate Limiting (10 requests per 10 seconds)
-    if (isRateLimited(user.id, 10, 10000)) {
+    if (await isRateLimited(user.id, 10, 10000)) {
       await logSecurityEvent({
         eventType: "rate_limit_hit",
         userId: user.id,

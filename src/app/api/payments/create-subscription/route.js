@@ -15,11 +15,14 @@ function getSupabaseAdmin() {
   return _supabaseAdmin;
 }
 
-// Map plan identifiers to EGP amount strictly on backend
+// Map plan identifiers to EGP amount strictly on backend (monthly & annual with 20% discount)
 const PLAN_PRICES = {
   starter: 999,
   professional: 2499,
-  business: 5999
+  business: 5999,
+  starter_annual: 9590,
+  professional_annual: 23990,
+  business_annual: 57590,
 };
 
 export async function POST(req) {
@@ -57,7 +60,7 @@ export async function POST(req) {
     }
 
     // Rate Limiting (5 requests per 1 minute to prevent spamming payment creation)
-    if (isRateLimited(user.id, 5, 60000)) {
+    if (await isRateLimited(user.id, "payment")) {
       await logSecurityEvent({
         eventType: "rate_limit_hit",
         userId: user.id,
@@ -85,6 +88,14 @@ export async function POST(req) {
     // --- PAYMOB AUTHENTICATION CYCLE ---
     const apiKey = process.env.PAYMOB_API_KEY;
     const integrationId = process.env.PAYMOB_INTEGRATION_ID;
+    const iframeId = process.env.PAYMOB_IFRAME_ID;
+
+    if (!apiKey || !integrationId || !iframeId) {
+      return NextResponse.json(
+        { error: "Paymob subscription billing is not configured on this server. Set PAYMOB_API_KEY, PAYMOB_INTEGRATION_ID, and PAYMOB_IFRAME_ID." },
+        { status: 503 }
+      );
+    }
     
     // Step 1: Authentication Request
     const authRes = await fetch("https://accept.paymob.com/api/auth/tokens", {
@@ -164,10 +175,9 @@ export async function POST(req) {
     }]);
 
     // Construct checkout URL - Hard Redirect works via the standard iframe link when visited directly
-    const iframeId = process.env.PAYMOB_IFRAME_ID;
     const checkoutUrl = `https://accept.paymob.com/api/acceptance/iframes/${iframeId}?payment_token=${paymentKeyData.token}`;
 
-    return NextResponse.json({ url: checkoutUrl });
+    return NextResponse.json({ url: checkoutUrl, merchant_order_id: merchantOrderId });
 
   } catch (error) {
     console.error("Paymob Integration Error:", error);

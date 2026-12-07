@@ -26,6 +26,10 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
+import { useToast } from "../components/ToastProvider";
+import { useConfirm } from "../components/ConfirmProvider";
+import AIQualityIntelligence from "../components/AIQualityIntelligence";
 
 const DEFAULTS = {
   ai_confidence_threshold: 70,
@@ -42,6 +46,9 @@ const PRIORITY_CONFIG = {
 };
 
 export default function AISafetyPage() {
+  const { effectiveAccountId } = useEffectiveAccount();
+  const toast = useToast();
+  const confirmAction = useConfirm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -96,6 +103,8 @@ export default function AISafetyPage() {
         return;
       }
 
+      const acctId = effectiveAccountId || user.id;
+
       // 1. Pending AI replies (held for review)
       const repliesRes = await fetch("/api/ai-safety/review");
       const repliesData = await repliesRes.json();
@@ -115,7 +124,7 @@ export default function AISafetyPage() {
           last_message_at,
           customer:customers ( id, name, phone, platform_id )
         `)
-        .eq("account_id", user.id)
+        .eq("account_id", acctId)
         .eq("status", "sla_breached")
         .order("sla_deadline", { ascending: true })
         .limit(20);
@@ -125,7 +134,7 @@ export default function AISafetyPage() {
       const { data: actions } = await supabase
         .from("pending_actions")
         .select("id, action_type, payload, status, proposed_at, conversation_id, customer:customers(name)")
-        .eq("account_id", user.id)
+        .eq("account_id", acctId)
         .eq("status", "pending")
         .order("proposed_at", { ascending: false })
         .limit(20);
@@ -135,7 +144,7 @@ export default function AISafetyPage() {
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [effectiveAccountId]);
 
   useEffect(() => {
     loadLiveData();
@@ -161,13 +170,14 @@ export default function AISafetyPage() {
       const data = await res.json();
       if (data.success) {
         setSaved(true);
+        toast.success("AI safety settings saved");
         setTimeout(() => setSaved(false), 2000);
       } else {
-        alert(data.error || "Failed to save settings");
+        toast.error(data.error || "Failed to save settings");
       }
     } catch (err) {
       console.error("Save error:", err);
-      alert("Failed to save settings");
+      toast.error("Failed to save settings");
     }
     setSaving(false);
   };
@@ -203,17 +213,23 @@ export default function AISafetyPage() {
           return next;
         });
       } else {
-        alert(data.error || "Failed to approve reply");
+        toast.error(data.error || "Failed to approve reply");
       }
     } catch (err) {
-      alert("Failed to approve reply: " + err.message);
+      toast.error("Failed to approve reply: " + err.message);
     } finally {
       setRowAction((prev) => ({ ...prev, [messageId]: undefined }));
     }
   };
 
   const handleRejectReply = async (messageId) => {
-    if (!confirm("Reject this AI reply? The customer will not receive it.")) return;
+    const ok = await confirmAction({
+      title: "Reject AI Reply?",
+      message: "Reject this AI reply? The customer will not receive it.",
+      confirmText: "Reject Reply",
+      danger: true,
+    });
+    if (!ok) return;
     setRowAction((prev) => ({ ...prev, [messageId]: "rejecting" }));
     try {
       const res = await fetch("/api/ai-safety/review", {
@@ -229,11 +245,12 @@ export default function AISafetyPage() {
           delete next[messageId];
           return next;
         });
+        toast.info("AI reply rejected");
       } else {
-        alert(data.error || "Failed to reject reply");
+        toast.error(data.error || "Failed to reject reply");
       }
     } catch (err) {
-      alert("Failed to reject reply: " + err.message);
+      toast.error("Failed to reject reply: " + err.message);
     } finally {
       setRowAction((prev) => ({ ...prev, [messageId]: undefined }));
     }
@@ -249,18 +266,25 @@ export default function AISafetyPage() {
       const data = await res.json();
       if (data.success || res.ok) {
         setPendingActions((prev) => prev.filter((a) => a.id !== actionId));
+        toast.success("Order approved");
       } else {
-        alert(data.error || "Failed to approve order");
+        toast.error(data.error || "Failed to approve order");
       }
     } catch (err) {
-      alert("Failed to approve order: " + err.message);
+      toast.error("Failed to approve order: " + err.message);
     } finally {
       setRowAction((prev) => ({ ...prev, [`action-${actionId}`]: undefined }));
     }
   };
 
   const handleRejectOrder = async (actionId) => {
-    if (!confirm("Reject this order? The customer will not be charged.")) return;
+    const ok = await confirmAction({
+      title: "Reject High-Value Order?",
+      message: "Reject this order? The customer will not be charged.",
+      confirmText: "Reject Order",
+      danger: true,
+    });
+    if (!ok) return;
     setRowAction((prev) => ({ ...prev, [`action-${actionId}`]: "rejecting" }));
     try {
       const res = await fetch(`/api/pending-actions/${actionId}/reject`, {
@@ -269,11 +293,12 @@ export default function AISafetyPage() {
       const data = await res.json();
       if (data.success || res.ok) {
         setPendingActions((prev) => prev.filter((a) => a.id !== actionId));
+        toast.info("Order rejected");
       } else {
-        alert(data.error || "Failed to reject order");
+        toast.error(data.error || "Failed to reject order");
       }
     } catch (err) {
-      alert("Failed to reject order: " + err.message);
+      toast.error("Failed to reject order: " + err.message);
     } finally {
       setRowAction((prev) => ({ ...prev, [`action-${actionId}`]: undefined }));
     }
@@ -346,6 +371,9 @@ export default function AISafetyPage() {
           </button>
         </div>
       </div>
+
+      {/* ─── AI Quality Intelligence ─── */}
+      <AIQualityIntelligence />
 
       {/* ─── Live Stats Strip ─── */}
       <div style={{

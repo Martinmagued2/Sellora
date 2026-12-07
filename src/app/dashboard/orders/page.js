@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { ShoppingBag, Search, ChevronDown, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star } from "lucide-react";
+import { ShoppingBag, Search, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star, Plus, RotateCcw } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentStore } from "@/lib/store-context";
 import { useEffectiveAccount } from "@/lib/account-context";
 import { useToast } from "../components/ToastProvider";
+import { useConfirm } from "../components/ConfirmProvider";
 import { PageSkeleton } from "@/components/SkeletonLoader";
 import StatusPipeline from "../components/StatusPipeline";
 import EmptyState from "../components/EmptyState";
@@ -31,10 +32,25 @@ export default function OrdersPage() {
   const [viewOrder, setViewOrder] = useState(null);
   const [generatingLink, setGeneratingLink] = useState(null); // order ID being generated
   const [sendingReview, setSendingReview] = useState(null); // order ID being sent review request
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [catalogProducts, setCatalogProducts] = useState([]);
+  const [creatingOrder, setCreatingOrder] = useState(false);
+  const [newOrderForm, setNewOrderForm] = useState({
+    customer_name: "",
+    customer_phone: "",
+    product_id: "",
+    quantity: 1,
+    payment_method: "cod",
+    shipping_address: "",
+    notes: "",
+  });
+  const [trackingDraft, setTrackingDraft] = useState("");
+  const [updatingOrder, setUpdatingOrder] = useState(false);
 
   const { currentStoreId } = useCurrentStore();
   const { effectiveAccountId } = useEffectiveAccount();
   const toast = useToast();
+  const confirmAction = useConfirm();
 
   const supabase = createClient();
 
@@ -142,10 +158,107 @@ export default function OrdersPage() {
 
   const getChannel = (ch) => channelLabels[ch] || channelLabels.manual;
 
+  const openCreateModal = async () => {
+    setShowCreateModal(true);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const acctId = effectiveAccountId || user.id;
+      const { data } = await supabase
+        .from("products")
+        .select("id, name, price, stock")
+        .eq("account_id", acctId)
+        .eq("status", "active")
+        .order("name", { ascending: true })
+        .limit(100);
+      setCatalogProducts(data || []);
+      if (data?.length && !newOrderForm.product_id) {
+        setNewOrderForm((prev) => ({ ...prev, product_id: data[0].id }));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCreateOrder = async (e) => {
+    e.preventDefault();
+    if (!newOrderForm.product_id) {
+      toast.error("Please select a product");
+      return;
+    }
+    setCreatingOrder(true);
+    try {
+      const res = await fetch("/api/orders/manage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_name: newOrderForm.customer_name || "Walk-in Customer",
+          customer_phone: newOrderForm.customer_phone,
+          items: [{ product_id: newOrderForm.product_id, quantity: Number(newOrderForm.quantity) || 1 }],
+          payment_method: newOrderForm.payment_method,
+          shipping_address: newOrderForm.shipping_address,
+          notes: newOrderForm.notes,
+          store_id: currentStoreId || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to create order");
+      toast.success(`Order ${data.order.order_number} created!`);
+      setShowCreateModal(false);
+      setNewOrderForm({ customer_name: "", customer_phone: "", product_id: catalogProducts[0]?.id || "", quantity: 1, payment_method: "cod", shipping_address: "", notes: "" });
+      fetchOrders();
+    } catch (err) {
+      toast.error(err.message || "Failed to create order");
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
+
+  const patchOrder = async (orderId, patch, successMsg) => {
+    setUpdatingOrder(true);
+    try {
+      const res = await fetch("/api/orders/manage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update order");
+      if (viewOrder?.id === orderId) setViewOrder(data.order);
+      toast.success(successMsg || "Order updated");
+      fetchOrders();
+    } catch (err) {
+      toast.error(err.message || "Failed to update order");
+    } finally {
+      setUpdatingOrder(false);
+    }
+  };
+
+  const handleCancelOrRefund = async (order) => {
+    const isPaid = order.payment_status === "paid";
+    const ok = await confirmAction({
+      title: isPaid ? "Cancel & Mark Refunded?" : "Cancel Order?",
+      message: `Cancel order ${order.order_number}? Linked product inventory will be automatically restored.`,
+      confirmText: isPaid ? "Cancel & Refund" : "Cancel Order",
+      danger: true,
+    });
+    if (!ok) return;
+    await patchOrder(
+      order.id,
+      { status: "cancelled", ...(isPaid ? { payment_status: "refunded" } : {}) },
+      "Order cancelled and inventory restored"
+    );
+  };
+
   return (
     <>
       <div className="page-header">
         <h1>Orders</h1>
+        <div className="page-header-actions">
+          <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+            <Plus size={15} /> Create Order
+          </button>
+        </div>
       </div>
 
       <div className="filter-bar">
@@ -191,7 +304,7 @@ export default function OrdersPage() {
                     </td>
                     <td>
                       {(order.items || []).map((item, i) => (
-                        <div key={i} style={{ fontSize: "var(--font-size-xs)" }}>{item.qty}x {item.name}</div>
+                        <div key={i} style={{ fontSize: "var(--font-size-xs)" }}>{item.quantity || item.qty || 1}x {item.name}</div>
                       ))}
                     </td>
                     <td style={{ fontWeight: 700 }}>{order.total?.toLocaleString()} {order.currency}</td>
@@ -209,7 +322,7 @@ export default function OrdersPage() {
                     </td>
                     <td style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)" }}>{formatDate(order.created_at)}</td>
                     <td>
-                      <button className="topbar-btn" style={{ width: 30, height: 30 }} title="View" onClick={() => setViewOrder(order)}>
+                      <button className="topbar-btn" style={{ width: 30, height: 30 }} title="View" onClick={() => { setViewOrder(order); setTrackingDraft(order.tracking_number || ""); }}>
                         <Eye size={14} />
                       </button>
                       <button
@@ -269,12 +382,15 @@ export default function OrdersPage() {
                 <div style={{ fontSize: 11, color: "var(--text-tertiary)", textTransform: "uppercase", letterSpacing: 1, marginBottom: "var(--space-sm)", display: "flex", alignItems: "center", gap: 6 }}>
                   <Package size={12} /> Items
                 </div>
-                {(viewOrder.items || []).map((item, i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "var(--space-sm) 0", borderBottom: i < viewOrder.items.length - 1 ? "1px solid var(--border-subtle)" : "none" }}>
-                    <span style={{ fontSize: "var(--font-size-sm)" }}>{item.qty}x {item.name}</span>
-                    <span style={{ fontSize: "var(--font-size-sm)", fontWeight: 600 }}>{(item.price * item.qty)?.toLocaleString()} {viewOrder.currency}</span>
-                  </div>
-                ))}
+                {(viewOrder.items || []).map((item, i) => {
+                  const qty = item.quantity || item.qty || 1;
+                  return (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "var(--space-sm) 0", borderBottom: i < viewOrder.items.length - 1 ? "1px solid var(--border-subtle)" : "none" }}>
+                      <span style={{ fontSize: "var(--font-size-sm)" }}>{qty}x {item.name}</span>
+                      <span style={{ fontSize: "var(--font-size-sm)", fontWeight: 600 }}>{(Number(item.price || 0) * qty).toLocaleString()} {viewOrder.currency}</span>
+                    </div>
+                  );
+                })}
                 <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "var(--space-sm)", marginTop: "var(--space-sm)", borderTop: "2px solid var(--border-medium)" }}>
                   <span style={{ fontWeight: 700 }}>Total</span>
                   <span style={{ fontWeight: 800, fontSize: "var(--font-size-lg)", color: "var(--accent-green)" }}>{viewOrder.total?.toLocaleString()} {viewOrder.currency}</span>
@@ -322,22 +438,133 @@ export default function OrdersPage() {
                   <div style={{ fontSize: "var(--font-size-sm)", color: "var(--text-secondary)" }}>{viewOrder.notes}</div>
                 </div>
               )}
+              {/* Payment & Tracking Management */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-md)", marginTop: "var(--space-md)" }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Payment Status</label>
+                  <select
+                    className="form-input"
+                    value={viewOrder.payment_status || "pending"}
+                    disabled={updatingOrder}
+                    onChange={(e) => patchOrder(viewOrder.id, { payment_status: e.target.value }, "Payment status updated")}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="paid">Paid</option>
+                    <option value="failed">Failed</option>
+                    <option value="refunded">Refunded</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Tracking Number</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="e.g. AWB-12345"
+                      value={trackingDraft}
+                      onChange={(e) => setTrackingDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={updatingOrder}
+                      onClick={() => patchOrder(viewOrder.id, { tracking_number: trackingDraft }, "Tracking number saved")}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="modal-footer">
-              {viewOrder.payment_status !== "paid" && (
-                <button className="btn btn-secondary" onClick={() => generatePaymentLink(viewOrder.id)} disabled={generatingLink === viewOrder.id} style={{ marginRight: "auto" }}>
+            <div className="modal-footer" style={{ flexWrap: "wrap", gap: 8 }}>
+              {viewOrder.status !== "cancelled" && viewOrder.status !== "returned" && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ color: "var(--accent-red)", borderColor: "rgba(239,68,68,0.3)" }}
+                  disabled={updatingOrder}
+                  onClick={() => handleCancelOrRefund(viewOrder)}
+                >
+                  <RotateCcw size={13} /> {viewOrder.payment_status === "paid" ? "Cancel & Refund" : "Cancel Order"}
+                </button>
+              )}
+              {viewOrder.payment_status !== "paid" && viewOrder.status !== "cancelled" && (
+                <button className="btn btn-secondary btn-sm" onClick={() => generatePaymentLink(viewOrder.id)} disabled={generatingLink === viewOrder.id}>
                   {generatingLink === viewOrder.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Link2 size={14} />}
-                  {viewOrder.payment_link ? "Copy Payment Link" : "Generate Payment Link"}
+                  {viewOrder.payment_link ? "Copy Payment Link" : "Payment Link"}
                 </button>
               )}
               {viewOrder.status === "delivered" && (
-                <button className="btn btn-secondary" onClick={() => sendReviewRequest(viewOrder.id)} disabled={sendingReview === viewOrder.id} style={{ marginRight: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => sendReviewRequest(viewOrder.id)} disabled={sendingReview === viewOrder.id}>
                   {sendingReview === viewOrder.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Star size={14} />}
-                  {sendingReview === viewOrder.id ? "Copying..." : "Copy Review Link"}
+                  Copy Review Link
                 </button>
               )}
-              <button className="btn btn-secondary" onClick={() => setViewOrder(null)}>Close</button>
+              <button className="btn btn-secondary btn-sm" style={{ marginInlineStart: "auto" }} onClick={() => setViewOrder(null)}>Close</button>
             </div>
+          </div>
+        </div>
+      , document.body)}
+
+      {/* ═══ Create Manual Order Modal ═══ */}
+      {showCreateModal && createPortal(
+        <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowCreateModal(false)}>
+          <div className="modal" style={{ maxWidth: 500 }}>
+            <div className="modal-header">
+              <h3>Create Order</h3>
+              <button className="modal-close" onClick={() => setShowCreateModal(false)}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateOrder}>
+              <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Customer Name</label>
+                    <input className="form-input" required placeholder="Customer full name" value={newOrderForm.customer_name} onChange={(e) => setNewOrderForm((p) => ({ ...p, customer_name: e.target.value }))} />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Phone</label>
+                    <input className="form-input" placeholder="+20 10..." value={newOrderForm.customer_phone} onChange={(e) => setNewOrderForm((p) => ({ ...p, customer_phone: e.target.value }))} />
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Product</label>
+                    <select className="form-input" required value={newOrderForm.product_id} onChange={(e) => setNewOrderForm((p) => ({ ...p, product_id: e.target.value }))}>
+                      {catalogProducts.length === 0 && <option value="">No active products</option>}
+                      {catalogProducts.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name} — {p.price} (Stock: {p.stock ?? 0})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Quantity</label>
+                    <input type="number" min="1" className="form-input" value={newOrderForm.quantity} onChange={(e) => setNewOrderForm((p) => ({ ...p, quantity: e.target.value }))} />
+                  </div>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Payment Method</label>
+                  <select className="form-input" value={newOrderForm.payment_method} onChange={(e) => setNewOrderForm((p) => ({ ...p, payment_method: e.target.value }))}>
+                    <option value="cod">Cash on Delivery</option>
+                    <option value="paymob">Paymob (Card / Wallet)</option>
+                    <option value="instapay">InstaPay / Bank Transfer</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Shipping Address</label>
+                  <input className="form-input" placeholder="Street, City, Building..." value={newOrderForm.shipping_address} onChange={(e) => setNewOrderForm((p) => ({ ...p, shipping_address: e.target.value }))} />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Notes</label>
+                  <textarea className="form-input" rows={2} placeholder="Optional delivery notes..." value={newOrderForm.notes} onChange={(e) => setNewOrderForm((p) => ({ ...p, notes: e.target.value }))} />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowCreateModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={creatingOrder || catalogProducts.length === 0}>
+                  {creatingOrder ? "Creating..." : "Create Order"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       , document.body)}

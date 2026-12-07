@@ -47,7 +47,8 @@ import { Instagram, Facebook } from "@/lib/brandicons";
 import { createClient } from "@/lib/supabase/client";
 import { useAdminAuth } from "@/lib/use-admin-auth";
 import { StoreProvider } from "@/lib/store-context";
-import { EffectiveAccountProvider } from "@/lib/account-context";
+import { EffectiveAccountProvider, useEffectiveAccount } from "@/lib/account-context";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useDevice } from "@/lib/use-device";
 import PageTransition from "@/components/PageTransition";
 import DashboardAnimations from "@/components/DashboardAnimations";
@@ -85,82 +86,121 @@ function highlightText(text, query) {
 
 const sidebarLinks = [
   {
-    section: "Main",
+    sectionKey: "nav_section_core",
+    section: "Core",
     links: [
-      { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
-      { href: "/dashboard/copilot", icon: Sparkles, label: "AI Copilot" },
-      { href: "/dashboard/conversations", icon: MessageCircle, label: "Conversations", badgeKey: "conversations" },
-      { href: "/dashboard/orders", icon: ShoppingBag, label: "Orders", badgeKey: "orders" },
-      { href: "/dashboard/tasks", icon: CheckSquare, label: "Tasks" },
-      { href: "/dashboard/abandoned-carts", icon: ShoppingCart, label: "Abandoned Carts" },
-      { href: "/dashboard/notifications", icon: Bell, label: "Notifications" },
-      { href: "/dashboard/referrals", icon: Gift, label: "Referrals" },
+      { href: "/dashboard", icon: LayoutDashboard, labelKey: "nav_dashboard", label: "Dashboard" },
+      { href: "/dashboard/conversations", icon: MessageCircle, labelKey: "nav_conversations", label: "Unified Inbox", badgeKey: "conversations" },
+      { href: "/dashboard/copilot", icon: Sparkles, labelKey: "nav_copilot", label: "AI Copilot" },
+      { href: "/dashboard/orders", icon: ShoppingBag, labelKey: "nav_orders", label: "Orders", badgeKey: "orders" },
+      { href: "/dashboard/customers", icon: Users, labelKey: "nav_customers", label: "Customers" },
+      { href: "/dashboard/notifications", icon: Bell, labelKey: "nav_notifications", label: "Notifications" },
     ],
   },
   {
-    section: "Manage",
+    sectionKey: "nav_section_commerce",
+    section: "Commerce",
     links: [
-      { href: "/dashboard/products", icon: Package, label: "Products" },
-      { href: "/dashboard/customers", icon: Users, label: "Customers" },
-      { href: "/dashboard/campaigns", icon: Megaphone, label: "Campaigns" },
-      { href: "/dashboard/segments", icon: Target, label: "Segments" },
-      { href: "/dashboard/coupons", icon: Tag, label: "Coupons" },
-      { href: "/dashboard/subscriptions", icon: RefreshCw, label: "Subscriptions" },
-      { href: "/dashboard/analytics", icon: BarChart3, label: "Analytics" },
-      { href: "/dashboard/webhooks", icon: Webhook, label: "Webhooks" },
-      { href: "/dashboard/automation", icon: Bot, label: "Automation" },
-      { href: "/dashboard/flows", icon: Zap, label: "Flow Builder" },
-      { href: "/dashboard/ai-personality", icon: Sparkles, label: "AI Personality" },
-      { href: "/dashboard/ab-tests", icon: FlaskConical, label: "A/B Tests" },
-      { href: "/dashboard/reviews", icon: Star, label: "Reviews" },
-      { href: "/dashboard/whatsapp-catalog", icon: Smartphone, label: "WA Catalog" },
-      { href: "/dashboard/stores", icon: Store, label: "Stores" },
-      { href: "/dashboard/shipping", icon: Truck, label: "Shipping" },
+      { href: "/dashboard/products", icon: Package, labelKey: "nav_products", label: "Products" },
+      { href: "/dashboard/abandoned-carts", icon: ShoppingCart, labelKey: "nav_abandoned_carts", label: "Abandoned Carts" },
+      { href: "/dashboard/coupons", icon: Tag, labelKey: "nav_coupons", label: "Coupons" },
+      { href: "/dashboard/shipping", icon: Truck, labelKey: "nav_shipping", label: "Shipping" },
+      { href: "/dashboard/stores", icon: Store, labelKey: "nav_stores", label: "Stores" },
+      { href: "/dashboard/reviews", icon: Star, labelKey: "nav_reviews", label: "Reviews" },
+      { href: "/dashboard/subscriptions", icon: RefreshCw, labelKey: "nav_subscriptions", label: "Subscriptions" },
     ],
   },
   {
+    sectionKey: "nav_section_ai",
+    section: "AI & Automation",
+    links: [
+      { href: "/dashboard/ai-safety", icon: Shield, labelKey: "nav_ai_safety", label: "AI Safety & Quality" },
+      { href: "/dashboard/ai-personality", icon: Sparkles, labelKey: "nav_ai_personality", label: "AI Personality" },
+      { href: "/dashboard/flows", icon: Zap, labelKey: "nav_flows", label: "Flow Builder" },
+      { href: "/dashboard/automation", icon: Bot, labelKey: "nav_automation", label: "Automation" },
+      { href: "/dashboard/social-selling", icon: MessageCircle, labelKey: "nav_social_selling", label: "Social Selling" },
+      { href: "/dashboard/creative-studio", icon: Sparkles, labelKey: "nav_creative_studio", label: "Creative Studio" },
+    ],
+  },
+  {
+    sectionKey: "nav_section_growth",
+    section: "Growth",
+    links: [
+      { href: "/dashboard/analytics", icon: BarChart3, labelKey: "nav_analytics", label: "Analytics" },
+      { href: "/dashboard/campaigns", icon: Megaphone, labelKey: "nav_campaigns", label: "Campaigns" },
+      { href: "/dashboard/segments", icon: Target, labelKey: "nav_segments", label: "Segments" },
+      { href: "/dashboard/ab-tests", icon: FlaskConical, labelKey: "nav_ab_tests", label: "A/B Tests" },
+      { href: "/dashboard/referrals", icon: Gift, labelKey: "nav_referrals", label: "Referrals" },
+      { href: "/dashboard/whatsapp-catalog", icon: Smartphone, labelKey: "nav_wa_catalog", label: "WA Catalog" },
+      { href: "/dashboard/tasks", icon: CheckSquare, labelKey: "nav_tasks", label: "Tasks" },
+    ],
+  },
+  {
+    sectionKey: "nav_section_settings",
     section: "Settings",
     links: [
-      { href: "/dashboard/settings", icon: Settings, label: "Settings" },
-      { href: "/dashboard/billing", icon: CreditCard, label: "Billing" },
+      { href: "/dashboard/settings", icon: Settings, labelKey: "nav_settings", label: "Settings" },
+      { href: "/dashboard/webhooks", icon: Webhook, labelKey: "nav_webhooks", label: "Webhooks" },
+      { href: "/dashboard/billing", icon: CreditCard, labelKey: "nav_billing", label: "Billing" },
     ],
   },
 ];
 
 const adminLink = { href: "/admin", icon: Shield, label: "Admin Panel" };
 
-const pageTitles = {
-  "/dashboard": "Dashboard",
-  "/dashboard/copilot": "AI Copilot",
-  "/dashboard/conversations": "Conversations",
-  "/dashboard/orders": "Orders",
-  "/dashboard/tasks": "Tasks",
-  "/dashboard/notifications": "Notifications",
-  "/dashboard/products": "Products",
-  "/dashboard/customers": "Customers",
-  "/dashboard/campaigns": "Campaigns",
-  "/dashboard/segments": "Segments",
-  "/dashboard/coupons": "Coupons",
-  "/dashboard/subscriptions": "Subscriptions",
-  "/dashboard/analytics": "Analytics",
-  "/dashboard/settings": "Settings",
-  "/dashboard/billing": "Billing",
-  "/dashboard/automation": "Automation",
-  "/dashboard/abandoned-carts": "Abandoned Carts",
-  "/dashboard/webhooks": "Webhooks",
-  "/dashboard/ai-personality": "AI Personality",
-  "/dashboard/ab-tests": "A/B Tests",
-  "/dashboard/whatsapp-catalog": "WA Catalog",
-  "/dashboard/referrals": "Referrals",
-  "/dashboard/stores": "Stores",
-  "/dashboard/shipping": "Shipping",
+const pageTitleKeys = {
+  "/dashboard": "nav_dashboard",
+  "/dashboard/copilot": "nav_copilot",
+  "/dashboard/conversations": "nav_conversations",
+  "/dashboard/orders": "nav_orders",
+  "/dashboard/tasks": "nav_tasks",
+  "/dashboard/notifications": "nav_notifications",
+  "/dashboard/products": "nav_products",
+  "/dashboard/customers": "nav_customers",
+  "/dashboard/campaigns": "nav_campaigns",
+  "/dashboard/segments": "nav_segments",
+  "/dashboard/coupons": "nav_coupons",
+  "/dashboard/subscriptions": "nav_subscriptions",
+  "/dashboard/analytics": "nav_analytics",
+  "/dashboard/settings": "nav_settings",
+  "/dashboard/billing": "nav_billing",
+  "/dashboard/automation": "nav_automation",
+  "/dashboard/flows": "nav_flows",
+  "/dashboard/abandoned-carts": "nav_abandoned_carts",
+  "/dashboard/webhooks": "nav_webhooks",
+  "/dashboard/ai-personality": "nav_ai_personality",
+  "/dashboard/ai-safety": "nav_ai_safety",
+  "/dashboard/social-selling": "nav_social_selling",
+  "/dashboard/creative-studio": "nav_creative_studio",
+  "/dashboard/ab-tests": "nav_ab_tests",
+  "/dashboard/whatsapp-catalog": "nav_wa_catalog",
+  "/dashboard/referrals": "nav_referrals",
+  "/dashboard/stores": "nav_stores",
+  "/dashboard/shipping": "nav_shipping",
+  "/dashboard/reviews": "nav_reviews",
 };
 
 export default function DashboardLayout({ children }) {
+  return (
+    <StoreProvider>
+      <EffectiveAccountProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <DashboardShell>{children}</DashboardShell>
+          </ConfirmProvider>
+        </ToastProvider>
+      </EffectiveAccountProvider>
+    </StoreProvider>
+  );
+}
+
+function DashboardShell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
   const toast = useToast();
   const { isMobile } = useDevice();
+  const { effectiveAccountId } = useEffectiveAccount();
+  const { lang, setLang, t } = useLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState({});
   const [user, setUser] = useState(null);
@@ -174,7 +214,7 @@ export default function DashboardLayout({ children }) {
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const searchRef = useRef(null);
 
-  const currentTitle = pageTitles[pathname] || "Dashboard";
+  const currentTitle = t(pageTitleKeys[pathname] || "nav_dashboard", "Dashboard");
 
   useEffect(() => {
     const supabase = createClient();
@@ -198,16 +238,17 @@ export default function DashboardLayout({ children }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Fetch sidebar badges (unread conversations + pending orders)
+  // Fetch sidebar badges (unread conversations + pending orders) using effectiveAccountId
   useEffect(() => {
     if (!user) return;
+    const acctId = effectiveAccountId || user.id;
     const supabase = createClient();
 
     const fetchBadges = async () => {
       try {
         const [convRes, orderRes] = await Promise.all([
-          supabase.from("conversations").select("id", { count: "exact", head: true }).eq("account_id", user.id).in("status", ["new", "open"]),
-          supabase.from("orders").select("id", { count: "exact", head: true }).eq("account_id", user.id).in("status", ["pending", "confirmed"]),
+          supabase.from("conversations").select("id", { count: "exact", head: true }).eq("account_id", acctId).in("status", ["new", "open"]),
+          supabase.from("orders").select("id", { count: "exact", head: true }).eq("account_id", acctId).in("status", ["pending", "confirmed"]),
         ]);
         setSidebarBadges({
           conversations: convRes.count || 0,
@@ -219,30 +260,31 @@ export default function DashboardLayout({ children }) {
     };
 
     fetchBadges();
-    const interval = setInterval(fetchBadges, 30000); // Refresh every 30s
+    const interval = setInterval(fetchBadges, 30000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, effectiveAccountId]);
 
-  // Global search handler
+  // Global search handler with deep-linking
   useEffect(() => {
     if (!user || !searchQuery.trim()) { setSearchResults([]); return; }
+    const acctId = effectiveAccountId || user.id;
     const supabase = createClient();
     const q = searchQuery.trim();
 
     const doSearch = async () => {
       try {
         const [convRes, orderRes, prodRes, custRes] = await Promise.all([
-          supabase.from("conversations").select("id, status, channel, customer:customers(name)").eq("account_id", user.id).ilike("customer.name", `%${q}%`).limit(3),
-          supabase.from("orders").select("id, order_number, status, total").eq("account_id", user.id).ilike("order_number", `%${q}%`).limit(3),
-          supabase.from("products").select("id, name, price, category").eq("account_id", user.id).ilike("name", `%${q}%`).limit(3),
-          supabase.from("customers").select("id, name, email, channel").eq("account_id", user.id).ilike("name", `%${q}%`).limit(3),
+          supabase.from("conversations").select("id, status, channel, customer:customers(name)").eq("account_id", acctId).ilike("customer.name", `%${q}%`).limit(3),
+          supabase.from("orders").select("id, order_number, status, total, currency").eq("account_id", acctId).ilike("order_number", `%${q}%`).limit(3),
+          supabase.from("products").select("id, name, price, category").eq("account_id", acctId).ilike("name", `%${q}%`).limit(3),
+          supabase.from("customers").select("id, name, email, channel").eq("account_id", acctId).ilike("name", `%${q}%`).limit(3),
         ]);
 
         const results = [];
-        if (convRes.data?.length) results.push(...convRes.data.map(c => ({ type: "Conversation", label: c.customer?.name || c.id, sub: c.channel, href: "/dashboard/conversations" })));
-        if (orderRes.data?.length) results.push(...orderRes.data.map(o => ({ type: "Order", label: o.order_number || o.id, sub: `${o.status} · EGP ${o.total}`, href: "/dashboard/orders" })));
-        if (prodRes.data?.length) results.push(...prodRes.data.map(p => ({ type: "Product", label: p.name, sub: `${p.category} · EGP ${p.price}`, href: "/dashboard/products" })));
-        if (custRes.data?.length) results.push(...custRes.data.map(c => ({ type: "Customer", label: c.name, sub: c.email || c.channel, href: "/dashboard/customers" })));
+        if (convRes.data?.length) results.push(...convRes.data.map(c => ({ type: "Conversation", label: c.customer?.name || c.id, sub: c.channel, href: `/dashboard/conversations?id=${c.id}` })));
+        if (orderRes.data?.length) results.push(...orderRes.data.map(o => ({ type: "Order", label: o.order_number || o.id, sub: `${o.status} · ${o.total} ${o.currency || "EGP"}`, href: "/dashboard/orders" })));
+        if (prodRes.data?.length) results.push(...prodRes.data.map(p => ({ type: "Product", label: p.name, sub: `${p.category || "General"} · ${p.price}`, href: "/dashboard/products" })));
+        if (custRes.data?.length) results.push(...custRes.data.map(c => ({ type: "Customer", label: c.name, sub: c.email || c.channel, href: `/dashboard/customers/${c.id}` })));
         setSearchResults(results.slice(0, 8));
       } catch (e) {
         setSearchResults([]);
@@ -251,7 +293,7 @@ export default function DashboardLayout({ children }) {
 
     const debounce = setTimeout(doSearch, 300);
     return () => clearTimeout(debounce);
-  }, [user, searchQuery]);
+  }, [user, effectiveAccountId, searchQuery]);
 
   // Close search panel on outside click
   useEffect(() => {
@@ -290,10 +332,7 @@ export default function DashboardLayout({ children }) {
   }
 
   return (
-    <StoreProvider>
-    <EffectiveAccountProvider>
-    <ToastProvider>
-    <ConfirmProvider>
+    <>
     <ServiceWorkerRegistration />
     <PushSubscriptionManager />
     <CommandPalette />
@@ -336,7 +375,7 @@ export default function DashboardLayout({ children }) {
                     textTransform: "uppercase", letterSpacing: 1,
                   }}
                 >
-                  <span>{section.section}</span>
+                  <span>{t(section.sectionKey, section.section)}</span>
                   <ChevronDown
                     size={12}
                     style={{
@@ -360,7 +399,7 @@ export default function DashboardLayout({ children }) {
                           <span className="sidebar-link-icon">
                             <Icon size={18} />
                           </span>
-                          {link.label}
+                          {t(link.labelKey, link.label)}
                           {link.badgeKey && sidebarBadges[link.badgeKey] > 0 && (
                             <span className="sidebar-link-badge">{sidebarBadges[link.badgeKey]}</span>
                           )}
@@ -402,7 +441,26 @@ export default function DashboardLayout({ children }) {
                   {user?.email || "Free Trial"}
                 </div>
               </div>
-              <div style={{ marginLeft: "auto" }}>
+              <div style={{ marginInlineStart: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                <select
+                  aria-label="Language"
+                  value={lang}
+                  onChange={(e) => setLang(e.target.value)}
+                  style={{
+                    background: "var(--bg-glass)",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: 6,
+                    color: "var(--text-secondary)",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: "4px 6px",
+                    cursor: "pointer",
+                  }}
+                >
+                  <option value="en">EN</option>
+                  <option value="ar">AR</option>
+                  <option value="fr">FR</option>
+                </select>
                 <ThemeToggle />
               </div>
             </div>
@@ -410,10 +468,10 @@ export default function DashboardLayout({ children }) {
               onClick={handleLogout}
               className="sidebar-link"
               style={{ marginTop: "var(--space-sm)", color: "var(--text-tertiary)" }}
-              title="Log out"
+              title={t("nav_logout", "Log Out")}
             >
               <span className="sidebar-link-icon"><LogOut size={18} /></span>
-              Log Out
+              {t("nav_logout", "Log Out")}
             </button>
 
             {/* Social Media Links */}
@@ -546,6 +604,17 @@ export default function DashboardLayout({ children }) {
 
           <div className="topbar-right">
             {!isMobile && <StoreSwitcher />}
+            {isMobile && (
+              <button
+                type="button"
+                className="topbar-btn"
+                title={t("common_search", "Search")}
+                aria-label="Search"
+                onClick={() => setShowMobileSearch(true)}
+              >
+                <Search size={18} />
+              </button>
+            )}
             <button className="topbar-btn" id="topbar-ai" title="Sellora Agent" onClick={() => router.push("/dashboard/copilot")}>
               <Bot size={18} />
             </button>
@@ -669,9 +738,6 @@ export default function DashboardLayout({ children }) {
       {/* Mobile Bottom Navigation */}
       {isMobile && <BottomNav sidebarBadges={sidebarBadges} />}
     </div>
-    </ConfirmProvider>
-    </ToastProvider>
-    </EffectiveAccountProvider>
-    </StoreProvider>
+    </>
   );
 }

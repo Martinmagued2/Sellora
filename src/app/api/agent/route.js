@@ -1,4 +1,4 @@
-import { streamText } from "ai";
+import { streamText, stepCountIs } from "ai";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createCopilotTools } from "@/lib/ai/copilot-tools";
@@ -161,9 +161,9 @@ MOST IMPORTANT: You MUST ALWAYS generate a text response. Even if you call tools
       try {
         const result = await streamText({
           model: providerEntry.model,
-          maxSteps: 5,
-          temperature: 0.7,  // Raised from 0.2 — more natural, detailed
-          maxTokens: 2000,
+          stopWhen: stepCountIs(5),
+          temperature: 0.7,
+          maxOutputTokens: 2000,
           system: systemPrompt,
           messages: coreMessages,
           tools,
@@ -186,9 +186,9 @@ MOST IMPORTANT: You MUST ALWAYS generate a text response. Even if you call tools
       try {
         const result = await streamText({
           model: providerEntry.model,
-          maxSteps: 1,
+          stopWhen: stepCountIs(1),
           temperature: 0.7,
-          maxTokens: 2000,
+          maxOutputTokens: 2000,
           system: systemPrompt,
           messages: coreMessages,
         });

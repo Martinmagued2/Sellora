@@ -124,6 +124,7 @@ export default function BounceCards({
     <div
       className={`bounceCardsContainer ${className}`}
       ref={containerRef}
+      onMouseLeave={resetSiblings}
       style={{
         position: "relative",
         width: typeof containerWidth === "number" ? `min(100%, ${containerWidth}px)` : containerWidth,
@@ -139,14 +140,13 @@ export default function BounceCards({
             transform: transformStyles[idx] ?? "none",
           }}
           onMouseEnter={() => pushSiblings(idx)}
-          onMouseLeave={resetSiblings}
         >
           <Image
             className="image"
             src={src}
             alt={`Sellora channel integration ${idx}`}
-            width={160}
-            height={160}
+            width={140}
+            height={140}
             style={{ objectFit: "contain", width: "100%", height: "100%" }}
           />
         </div>

@@ -536,7 +536,7 @@ export default function HeroDashboardMockup() {
               <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "12px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "6px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "10.5px", fontWeight: 700, color: "#fff", borderBottom: "1px solid rgba(255,255,255,0.06)", paddingBottom: "6px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                   <span>{d.actTitle}</span>
-                  <span onClick={() => handleNavClick(d.viewAll)} style={{ fontSize: "9.5px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll}</span>
+                  <span onClick={() => handleNavClick("Analytics")} style={{ fontSize: "9.5px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll}</span>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "10px" }}>
                   {recentFeed.map((item, idx) => (
@@ -560,7 +560,7 @@ export default function HeroDashboardMockup() {
               <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "12px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "8px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "10.5px", fontWeight: 700, color: "#fff", borderBottom: "1px solid rgba(255,255,255,0.06)", paddingBottom: "6px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                   <span>{d.chanTitle}</span>
-                  <span onClick={() => handleNavClick(d.viewAll)} style={{ fontSize: "9.5px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll}</span>
+                  <span onClick={() => handleNavClick("Analytics")} style={{ fontSize: "9.5px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll}</span>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "10px" }}>
                   {[
@@ -611,7 +611,7 @@ export default function HeroDashboardMockup() {
             {/* Bottom 4 Panels Grid */}
             <div className="dash-bot-grid">
               {/* Panel 1: Store Switcher */}
-              <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "12px", padding: "10px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
+              <div onClick={() => handleNavClick("Settings")} style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "12px", padding: "10px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                   <div style={{ width: "28px", height: "28px", borderRadius: "8px", background: "#96bf48", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, color: "#fff", fontSize: "14px" }}>
                     S
@@ -638,7 +638,7 @@ export default function HeroDashboardMockup() {
               <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "12px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "4px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "10px", fontWeight: 700, color: "#fff", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                   <span>{d.invTitle}</span>
-                  <span onClick={() => handleNavClick(d.invTitle)} style={{ fontSize: "9px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll} &gt;</span>
+                  <span onClick={() => handleNavClick("Products")} style={{ fontSize: "9px", color: "#818cf8", cursor: "pointer" }}>{d.viewAll} &gt;</span>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "9.5px", color: "#cbd5e1", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                   <span style={{ display: "flex", alignItems: "center", gap: "4px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}><ShoppingBag size={10} color="#ef4444" /> {d.inv1}</span>
@@ -696,11 +696,11 @@ export default function HeroDashboardMockup() {
           <span style={{ fontSize: "14px", fontWeight: 800, color: "#fff", letterSpacing: "-0.02em" }}>Sellora</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "14px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
-          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+          <div onClick={() => handleNavClick("Conversations")} style={{ position: "relative", display: "flex", alignItems: "center", cursor: "pointer" }} title="View notifications & conversations">
             <Bell size={16} color="#94a3b8" />
             <span style={{ position: "absolute", top: -2, right: -2, width: 6, height: 6, borderRadius: "50%", background: "#ef4444" }} />
           </div>
-          <div style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", padding: "4px 10px", borderRadius: "8px", fontSize: "11px", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "6px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
+          <div onClick={() => handleNavClick("Analytics")} style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", padding: "4px 10px", borderRadius: "8px", fontSize: "11px", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "6px", flexDirection: dir === "rtl" ? "row-reverse" : "row", cursor: "pointer" }} title="View analytics">
             <Calendar size={12} color="#818cf8" />
             <span>May 18, 2026</span>
             <span>{dir === "rtl" ? "←" : "→"}</span>
@@ -715,13 +715,13 @@ export default function HeroDashboardMockup() {
           {navItems.map((item, idx) => (
             <div
               key={idx}
-              onClick={() => handleNavClick(item.label)}
+              onClick={() => handleNavClick(item.id)}
               style={{
-                background: activeTab === item.label ? "rgba(99, 102, 241, 0.2)" : "transparent",
-                color: activeTab === item.label ? "#fff" : "#94a3b8",
+                background: activeTab === item.id ? "rgba(99, 102, 241, 0.2)" : "transparent",
+                color: activeTab === item.id ? "#fff" : "#94a3b8",
                 padding: "8px 10px",
                 borderRadius: "8px",
-                fontWeight: activeTab === item.label ? 600 : 400,
+                fontWeight: activeTab === item.id ? 600 : 400,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -731,7 +731,7 @@ export default function HeroDashboardMockup() {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
-                {React.cloneElement(item.icon, { color: activeTab === item.label ? "#818cf8" : "#94a3b8" })}
+                {React.cloneElement(item.icon, { color: activeTab === item.id ? "#818cf8" : "#94a3b8" })}
                 <span>{item.label}</span>
               </div>
               {item.badge && (

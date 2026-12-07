@@ -10,6 +10,16 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Non-app auxiliary directories
+    "Sellora_mirror/**",
+    "skills/**",
+    "download/**",
+    "upload/**",
+    "tool-results/**",
+    "agent-ctx/**",
+    "references/**",
+    "scripts/**",
+    "supabase/**",
   ]),
 ]);
 

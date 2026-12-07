@@ -111,10 +111,13 @@ export default function ProductsPage() {
   // Feature 5: Auto-sync products to WhatsApp catalog when sync is enabled
   const syncToCatalog = async (productId) => {
     try {
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const targetAcctId = effectiveAccountId || authUser?.id;
+      if (!targetAcctId) return;
       const { data: account } = await supabase
         .from("accounts")
         .select("whatsapp_catalog_sync_enabled")
-        .eq("id", effectiveAccountId || user?.id)
+        .eq("id", targetAcctId)
         .maybeSingle();
 
       if (!account?.whatsapp_catalog_sync_enabled) return; // Sync not enabled
@@ -140,11 +143,12 @@ export default function ProductsPage() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
+        const acctId = effectiveAccountId || user.id;
         const now = new Date().toISOString();
         const { data, error } = await supabase
           .from("coupons")
           .select("*")
-          .eq("account_id", user.id)
+          .eq("account_id", acctId)
           .eq("is_active", true)
           .lte("starts_at", now)
           .or(`expires_at.is.null,expires_at.gte.${now}`);
@@ -158,7 +162,7 @@ export default function ProductsPage() {
       }
     };
     fetchActiveCoupons();
-  }, [supabase]);
+  }, [supabase, effectiveAccountId]);
 
   // Helper: find the best applicable coupon for a product
   const getDiscountForProduct = useCallback((product) => {

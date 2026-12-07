@@ -109,10 +109,10 @@ export default function ROICalculator() {
   const [avgOrderValue, setAvgOrderValue] = useState(650);
   const [manualHours, setManualHours] = useState(4);
 
-  // Calculations
-  const weeklyHoursSaved = Math.round(dailyDMs * 0.08 * 7);
+  // Calculations (all 3 sliders dynamically drive estimated ROI)
+  const weeklyHoursSaved = Math.max(1, Math.round(manualHours * 0.85 * 7));
   const monthlyRecoveredRevenue = Math.round(dailyDMs * 30 * 0.12 * avgOrderValue);
-  const revenueLiftPercent = Math.min(65, Math.round(18 + (dailyDMs / 100) * 4));
+  const revenueLiftPercent = Math.min(65, Math.round(18 + (dailyDMs / 100) * 4 + manualHours * 0.5));
 
   return (
     <div className="designer-card" style={{ maxWidth: "1050px", margin: "0 auto", padding: "40px", direction: dir }}>

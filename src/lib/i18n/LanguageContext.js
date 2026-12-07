@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useCallback, useSyncExternalStore } from "react";
 import { en } from "./translations/en";
 import { ar } from "./translations/ar";
 import { fr } from "./translations/fr";
@@ -14,34 +14,64 @@ const LanguageContext = createContext({
   dir: "ltr",
 });
 
-export function LanguageProvider({ children }) {
-  const [lang, setLangState] = useState("en");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem("sellora-lang");
-    if (saved && translations[saved]) {
-      setLangState(saved);
+const listeners = new Set();
+function subscribe(callback) {
+  listeners.add(callback);
+  const onStorage = (e) => {
+    if (e.key === "sellora-lang") callback();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    listeners.delete(callback);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
     }
-    setMounted(true);
-  }, []);
+  };
+}
 
-  const setLang = (l) => {
-    setLangState(l);
-    localStorage.setItem("sellora-lang", l);
+function getClientLang() {
+  try {
+    const saved = window.localStorage.getItem("sellora-lang");
+    if (saved && translations[saved]) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "en";
+}
+
+function getServerLang() {
+  return "en";
+}
+
+function emitChange() {
+  listeners.forEach((cb) => cb());
+}
+
+export function LanguageProvider({ children }) {
+  const lang = useSyncExternalStore(subscribe, getClientLang, getServerLang);
+
+  const setLang = useCallback((l) => {
+    if (!translations[l]) return;
+    try {
+      window.localStorage.setItem("sellora-lang", l);
+    } catch {
+      // ignore
+    }
     document.documentElement.setAttribute("dir", l === "ar" ? "rtl" : "ltr");
     document.documentElement.setAttribute("lang", l);
-  };
+    emitChange();
+  }, []);
 
   useEffect(() => {
-    if (!mounted) return;
     document.documentElement.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
     document.documentElement.setAttribute("lang", lang);
-  }, [lang, mounted]);
+  }, [lang]);
 
-  const t = (key) => {
-    return translations[lang]?.[key] || translations.en?.[key] || key;
-  };
+  const t = useCallback((key, fallback) => {
+    return translations[lang]?.[key] || translations.en?.[key] || fallback || key;
+  }, [lang]);
 
   const dir = lang === "ar" ? "rtl" : "ltr";
 

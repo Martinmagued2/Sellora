@@ -1,15 +1,22 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Sparkles, Palette, Send, Copy, Check, Eye, Wand2, RefreshCw } from 'lucide-react';
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
+import { useToast } from "../components/ToastProvider";
 
 export default function CreativeStudioPage() {
+  const router = useRouter();
+  const toast = useToast();
+  const { effectiveAccountId } = useEffectiveAccount();
   const [products, setProducts] = useState([]);
   const [productName, setProductName] = useState('');
   const [targetAudience, setTargetAudience] = useState('Fashion & Lifestyle Buyers');
   const [campaignStyle, setCampaignStyle] = useState('Luxury');
   const [loading, setLoading] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const [generatedAsset, setGeneratedAsset] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -19,12 +26,13 @@ export default function CreativeStudioPage() {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
+        const acctId = effectiveAccountId || user.id;
 
         const { data: dbProducts } = await supabase
           .from('products')
           .select('id, name, category, price')
-          .eq('account_id', user.id)
-          .limit(20);
+          .eq('account_id', acctId)
+          .limit(30);
 
         if (dbProducts && dbProducts.length > 0) {
           setProducts(dbProducts);
@@ -37,7 +45,7 @@ export default function CreativeStudioPage() {
       }
     };
     loadProducts();
-  }, []);
+  }, [effectiveAccountId]);
 
   const handleGenerate = async () => {
     setLoading(true);
@@ -220,9 +228,39 @@ export default function CreativeStudioPage() {
           </div>
 
           <div style={{ paddingTop: "var(--space-md)", borderTop: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--text-tertiary)" }}>
-            <span>Ready to dispatch to Meta / WhatsApp / Klaviyo</span>
-            <button className="btn btn-secondary btn-sm" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Send size={14} style={{ color: "var(--accent-orange)" }} /> Launch Campaign
+            <span>Ready to save as a broadcast campaign draft</span>
+            <button
+              disabled={!generatedAsset || launching}
+              onClick={async () => {
+                if (!generatedAsset) return;
+                setLaunching(true);
+                try {
+                  const res = await fetch("/api/campaigns", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      name: `${productName} — ${campaignStyle}`,
+                      message: `${generatedAsset.headline}\n\n${generatedAsset.body}\n\n${generatedAsset.cta || ""}`.trim(),
+                      channel: "whatsapp",
+                      status: "draft",
+                    }),
+                  });
+                  if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || "Failed to create campaign draft");
+                  }
+                  toast.success("Campaign draft created! Opening Campaigns...");
+                  router.push("/dashboard/campaigns");
+                } catch (err) {
+                  toast.error(err.message || "Could not create campaign draft");
+                } finally {
+                  setLaunching(false);
+                }
+              }}
+              className="btn btn-secondary btn-sm"
+              style={{ display: "flex", alignItems: "center", gap: 6 }}
+            >
+              <Send size={14} style={{ color: "var(--accent-orange)" }} /> {launching ? "Creating..." : "Launch Campaign"}
             </button>
           </div>
         </div>

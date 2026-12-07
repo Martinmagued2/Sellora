@@ -67,3 +67,16 @@ export function decryptShopifyToken(payload) {
 
   return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
 }
+
+const SHOPIFY_DOMAIN_REGEX = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i;
+
+export function validateShopifyDomain(domain) {
+  if (!domain || typeof domain !== 'string') {
+    throw new Error('Shopify domain is required');
+  }
+  const trimmed = domain.trim();
+  if (!SHOPIFY_DOMAIN_REGEX.test(trimmed)) {
+    throw new Error('Invalid Shopify domain. Expected format: your-store.myshopify.com');
+  }
+  return trimmed.toLowerCase();
+}

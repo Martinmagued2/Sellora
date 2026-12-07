@@ -109,7 +109,31 @@ export default function BeforeAfterScrubber() {
     setSliderPos(pos);
   };
 
-  const handleMouseDown = () => setIsDragging(true);
+  useEffect(() => {
+    if (!isDragging) return;
+    const onMove = (e) => {
+      const clientX = e.touches ? e.touches[0]?.clientX : e.clientX;
+      if (typeof clientX === "number") handleMove(clientX);
+    };
+    const onUp = () => setIsDragging(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    window.addEventListener("touchmove", onMove, { passive: true });
+    window.addEventListener("touchend", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onUp);
+    };
+  }, [isDragging]);
+
+  const handleMouseDown = (e) => {
+    e.preventDefault();
+    setIsDragging(true);
+    const clientX = e.touches ? e.touches[0]?.clientX : e.clientX;
+    if (typeof clientX === "number") handleMove(clientX);
+  };
   const handleMouseUp = () => setIsDragging(false);
 
   const handleMouseMove = (e) => {
@@ -133,13 +157,13 @@ export default function BeforeAfterScrubber() {
             onClick={() => setMobileView("before")}
             style={{ flex: 1, padding: "10px", borderRadius: 9, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer", background: mobileView === "before" ? "rgba(239,68,68,0.2)" : "transparent", color: mobileView === "before" ? "#f87171" : "#64748b", transition: "all 0.2s" }}
           >
-            ❌ Without Sellora
+            {lang === "ar" ? "❌ بدون Sellora" : lang === "fr" ? "❌ Sans Sellora" : "❌ Without Sellora"}
           </button>
           <button
             onClick={() => setMobileView("after")}
             style={{ flex: 1, padding: "10px", borderRadius: 9, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer", background: mobileView === "after" ? "rgba(16,185,129,0.2)" : "transparent", color: mobileView === "after" ? "#34d399" : "#64748b", transition: "all 0.2s" }}
           >
-            ✅ With Sellora
+            {lang === "ar" ? "✅ مع Sellora" : lang === "fr" ? "✅ Avec Sellora" : "✅ With Sellora"}
           </button>
         </div>
       )}
@@ -149,11 +173,12 @@ export default function BeforeAfterScrubber() {
         <div
           ref={containerRef}
           className="scrubber-container"
+          onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
+          onTouchStart={handleMouseDown}
           onTouchMove={handleTouchMove}
-          style={{ height: "460px", cursor: isDragging ? "ew-resize" : "default" }}
+          style={{ height: "460px", cursor: isDragging ? "ew-resize" : "pointer", userSelect: "none" }}
         >
           {/* LEFT PANEL (BEFORE) */}
           <div className="scrubber-panel before" style={{ width: "100%", padding: "32px", textAlign: dir === "rtl" ? "right" : "left" }}>
@@ -290,7 +315,7 @@ export default function BeforeAfterScrubber() {
       )}
 
       <div style={{ textAlign: "center", marginTop: "14px", fontSize: "12px", color: "#64748b", padding: isMobile ? "0 4px" : "0" }}>
-        {isMobile ? "Tap the tabs above to compare" : d.footerTip}
+        {isMobile ? (lang === "ar" ? "اضغط على التبويبات أعلاه للمقارنة" : lang === "fr" ? "Touchez les onglets ci-dessus pour comparer" : "Tap the tabs above to compare") : d.footerTip}
       </div>
     </div>
   );

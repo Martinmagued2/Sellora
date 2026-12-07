@@ -43,7 +43,7 @@ Use "urgent" sentiment for angry, very frustrated, or threatening messages.`;
         const result = await generateText({
           model: provider.model,
           prompt: prompt,
-          maxTokens: 15,
+          maxOutputTokens: 15,
         });
         const response = result.text.trim().toLowerCase().split('\n')[0];
         const parts = response.split('|').map(s => s.trim());

@@ -105,8 +105,8 @@ export const PLAN_LIMITS = {
 export const AI_MODELS = {
   fast: {
     provider: "groq",
-    model: "meta-llama/llama-4-scout-17b-16e-instruct",
-    label: "Groq (Llama 4 Scout 17B)",
+    model: "llama-3.3-70b-versatile",
+    label: "Groq (Llama 3.3 70B)",
   },
   smart: {
     provider: "google",
@@ -115,7 +115,7 @@ export const AI_MODELS = {
   },
   premium: {
     provider: "google",
-    model: "gemini-2.5-flash-preview-05-20",
+    model: "gemini-2.5-flash",
     label: "Gemini 2.5 Flash (Premium)",
   },
 };
