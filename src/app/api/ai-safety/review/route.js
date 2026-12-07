@@ -28,7 +28,7 @@ import { getAuthUser } from "@/lib/auth-helper";
 import { sendMessage } from "@/lib/channels/meta";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendTelegramMessage } from "@/lib/telegram";
-import { decryptToken } from "@/lib/encryption";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _adminClient = null;
 function getAdminClient() {
