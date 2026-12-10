@@ -7378,3 +7378,63 @@ html[data-theme="light"] .bottom-nav {
     scroll-behavior: auto !important;
   }
 }
+
+
+/* ---------- Unified Inbox v2 — Spacious, Responsive, Zero Hidden Controls ---------- */
+.inbox-v2 {
+  background: var(--bg-primary);
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  height: calc(100vh - 96px);
+  min-height: 540px;
+}
+
+.inbox-v2 .conv-list {
+  background: var(--bg-secondary);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.inbox-v2-list-header {
+  padding: 14px !important;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inbox-v2 .conv-item {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inbox-v2 .chat-area {
+  min-width: 0;
+  background: var(--bg-primary);
+}
+
+.inbox-v2 .chat-input-area {
+  padding: 10px 14px;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 960px) {
+  .inbox-v2 {
+    grid-template-columns: 1fr !important;
+    height: calc(100vh - 76px);
+  }
+}
+
+/* Mobile inbox header actions: ensure every icon is clearly visible */
+.mobile-chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mobile-chat-header-actions button {
+  min-width: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

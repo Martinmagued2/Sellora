@@ -736,7 +736,7 @@ export async function GET(request) {
 
 /**
  * Save the diagnostics record to the meta_oauth_debug table.
- * Failures here are non-fatal — we still want the OAuth flow to complete.
+ * Failures here are non-fatal — we still want the  OAuth flow to complete.
  */
 async function saveDiagnostics(diag) {
   try {

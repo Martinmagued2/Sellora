@@ -40,6 +40,7 @@ const CUSTOMER_ALLOWED_FIELDS = new Set([
 
 export async function GET(req, { params }) {
   try {
+    const { id } = await params;
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -52,7 +53,7 @@ export async function GET(req, { params }) {
     const { data: customer, error } = await db
       .from("customers")
       .select("*")
-      .eq("id", params.id)
+      .eq("id", id)
       .eq("account_id", effectiveAccountId)  // SECURITY: ownership check
       .maybeSingle();
 
@@ -72,6 +73,7 @@ export async function GET(req, { params }) {
 
 export async function PATCH(req, { params }) {
   try {
+    const { id } = await params;
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -103,7 +105,7 @@ export async function PATCH(req, { params }) {
     const { data: existing, error: fetchErr } = await db
       .from("customers")
       .select("id, account_id")
-      .eq("id", params.id)
+      .eq("id", id)
       .eq("account_id", effectiveAccountId)
       .maybeSingle();
 
@@ -118,7 +120,7 @@ export async function PATCH(req, { params }) {
     const { data: customer, error: updateErr } = await db
       .from("customers")
       .update(updates)
-      .eq("id", params.id)
+      .eq("id", id)
       .eq("account_id", effectiveAccountId)
       .select("*")
       .single();

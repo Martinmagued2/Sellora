@@ -49,7 +49,8 @@ async function verifyChatAccess(req, chatId) {
 // GET — fetch chat with messages
 export async function GET(req, { params }) {
   try {
-    const access = await verifyChatAccess(req, params.id);
+    const { id } = await params;
+    const access = await verifyChatAccess(req, id);
     if (access.error) return access.error;
 
     const { db, chat } = access;
@@ -57,7 +58,7 @@ export async function GET(req, { params }) {
     const { data: messages, error: msgErr } = await db
       .from("copilot_messages")
       .select("id, role, content, tool_data, created_at")
-      .eq("chat_id", params.id)
+      .eq("chat_id", id)
       .order("created_at", { ascending: true });
 
     if (msgErr) return NextResponse.json({ error: msgErr.message }, { status: 500 });
@@ -75,7 +76,8 @@ export async function GET(req, { params }) {
 // PATCH — update title or pinned
 export async function PATCH(req, { params }) {
   try {
-    const access = await verifyChatAccess(req, params.id);
+    const { id } = await params;
+    const access = await verifyChatAccess(req, id);
     if (access.error) return access.error;
 
     const { db } = access;
@@ -88,7 +90,7 @@ export async function PATCH(req, { params }) {
     const { data: chat, error } = await db
       .from("copilot_chats")
       .update(updates)
-      .eq("id", params.id)
+      .eq("id", id)
       .select()
       .single();
 
@@ -104,14 +106,15 @@ export async function PATCH(req, { params }) {
 // DELETE — delete chat (messages cascade)
 export async function DELETE(req, { params }) {
   try {
-    const access = await verifyChatAccess(req, params.id);
+    const { id } = await params;
+    const access = await verifyChatAccess(req, id);
     if (access.error) return access.error;
 
     const { db } = access;
     const { error } = await db
       .from("copilot_chats")
       .delete()
-      .eq("id", params.id);
+      .eq("id", id);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
@@ -125,7 +128,8 @@ export async function DELETE(req, { params }) {
 // POST — save a message to the chat
 export async function POST(req, { params }) {
   try {
-    const access = await verifyChatAccess(req, params.id);
+    const { id } = await params;
+    const access = await verifyChatAccess(req, id);
     if (access.error) return access.error;
 
     const { db } = access;
@@ -138,7 +142,7 @@ export async function POST(req, { params }) {
     const { data: message, error } = await db
       .from("copilot_messages")
       .insert({
-        chat_id: params.id,
+        chat_id: id,
         role,
         content,
         tool_data: tool_data || null,
@@ -152,7 +156,7 @@ export async function POST(req, { params }) {
     await db
       .from("copilot_chats")
       .update({ updated_at: new Date().toISOString() })
-      .eq("id", params.id);
+      .eq("id", id);
 
     return NextResponse.json({ message });
   } catch (e) {

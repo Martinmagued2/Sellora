@@ -75,10 +75,22 @@ export default function ConversationsPage() {
   const imageInputRef = useRef(null);
   const audioInputRef = useRef(null);
 
-  // Right panel
+  // Right panel (open by default only on wide desktops >= 1380px so laptops stay spacious)
   const [customerInfo, setCustomerInfo] = useState(null);
   const [customerOrders, setCustomerOrders] = useState([]);
-  const [showInfoPanel, setShowInfoPanel] = useState(true);
+  const [showInfoPanel, setShowInfoPanel] = useState(false);
+  const [isWideDesktop, setIsWideDesktop] = useState(true);
+
+  useEffect(() => {
+    const syncWidth = () => {
+      const wide = window.innerWidth >= 1380;
+      setIsWideDesktop(wide);
+      setShowInfoPanel(wide);
+    };
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
 
   // Quick actions
   const [showProductPicker, setShowProductPicker] = useState(false);
@@ -1912,101 +1924,110 @@ export default function ConversationsPage() {
   }
 
   // ═══════════════════════════════════════════════════════
-  //  DESKTOP RENDERING (UNCHANGED)
   // ═══════════════════════════════════════════════════════
+  //  DESKTOP & LAPTOP RENDERING (CLEAN, SPACIOUS, RESPONSIVE)
+  // ═══════════════════════════════════════════════════════
+  const dockInfoPanel = showInfoPanel && activeConv && !simulatorMode && isWideDesktop;
+  const drawerInfoPanel = showInfoPanel && activeConv && !simulatorMode && !isWideDesktop;
+
   return (
-    <div className="conversations-layout" style={{ gridTemplateColumns: showInfoPanel && activeConv && !simulatorMode ? "300px 1fr 320px" : "300px 1fr" }}>
+    <div
+      className="conversations-layout inbox-v2"
+      style={{
+        gridTemplateColumns: dockInfoPanel ? "290px minmax(0, 1fr) 310px" : "290px minmax(0, 1fr)",
+        position: "relative",
+      }}
+    >
 
       {/* ═══════ LEFT PANEL: Conversation List ═══════ */}
       <div className={`conv-list${mobileChatOpen ? " mobile-hidden" : ""}`}>
-        <div className="conv-list-header">
-          <h2>Messages</h2>
-          <input type="text" className="conv-search" placeholder="Search conversations..." value={search} onChange={(e) => setSearch(e.target.value)} />
-
-          {/* Status filter tabs */}
-          <div style={{ display: "flex", gap: 4, marginTop: 8, flexWrap: "wrap" }}>
-            {[{ value: "all", label: "All" }, ...STATUS_OPTIONS].map((s) => (
+        <div className="conv-list-header inbox-v2-list-header">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Inbox</h2>
+              <span style={{ fontSize: 11.5, fontWeight: 600, padding: "1px 7px", borderRadius: 6, background: "var(--bg-tertiary)", color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums" }}>
+                {filteredConvs.length}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <button
-                key={s.value}
-                onClick={() => setStatusFilter(s.value)}
-                style={{
-                  padding: "4px 10px", borderRadius: 20, fontSize: 11, fontWeight: 600, border: "none", cursor: "pointer",
-                  background: statusFilter === s.value ? "var(--accent-primary)" : "var(--bg-glass)",
-                  color: statusFilter === s.value ? "white" : "var(--text-secondary)",
-                }}
+                type="button"
+                className={`btn btn-sm ${simulatorMode ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => { setSimulatorMode(!simulatorMode); if (!simulatorMode) setActiveConv(null); }}
+                style={{ padding: "5px 9px", fontSize: 11.5, gap: 4 }}
+                title="Test AI Simulator"
               >
-                {s.label}
+                <FlaskConical size={13} />
+                <span>{simulatorMode ? "Exit" : "Sim"}</span>
               </button>
-            ))}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowBroadcastModal(true)}
+                style={{ padding: "5px 9px", fontSize: 11.5, gap: 4 }}
+                title="Quick Broadcast"
+              >
+                <Megaphone size={13} />
+                <span>Cast</span>
+              </button>
+            </div>
           </div>
 
-          {/* Channel filter tabs */}
-          <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
-            {[
-              { value: "all", label: "All Channels" },
-              { value: "instagram", label: "📷 IG" },
-              { value: "facebook", label: "🌐 FB" },
-              { value: "whatsapp", label: "📱 WA" },
-              { value: "telegram", label: "✈️ TG" },
-              { value: "email", label: "📧 Email" },
-            ].map((ch) => (
-              <button
-                key={ch.value}
-                onClick={() => setChannelFilter(ch.value)}
-                style={{
-                  padding: "3px 8px", borderRadius: 12, fontSize: 10, fontWeight: 600, border: "1px solid var(--border-subtle)", cursor: "pointer",
-                  background: channelFilter === ch.value ? "var(--accent-secondary)" : "transparent",
-                  color: channelFilter === ch.value ? "white" : "var(--text-tertiary)",
-                  transition: "all 0.15s",
-                }}
-              >
-                {ch.label}
-              </button>
-            ))}
+          <div style={{ position: "relative", marginBottom: 8 }}>
+            <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-tertiary)", pointerEvents: "none" }} />
+            <input
+              type="text"
+              className="conv-search"
+              placeholder="Search conversations..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ paddingLeft: 32, margin: 0 }}
+            />
           </div>
 
-          {/* Assignee filter tabs */}
-          <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap" }}>
-            {[
-              { value: "all", label: "All" },
-              { value: "me", label: "👤 Mine" },
-              { value: "unassigned", label: "📥 Unassigned" },
-              { value: "others", label: "👥 Others" },
-            ].map((af) => (
-              <button
-                key={af.value}
-                onClick={() => setAssigneeFilter(af.value)}
-                style={{
-                  padding: "3px 8px", borderRadius: 12, fontSize: 10, fontWeight: 600,
-                  border: `1px solid ${assigneeFilter === af.value ? "var(--accent-primary)" : "var(--border-subtle)"}`,
-                  cursor: "pointer",
-                  background: assigneeFilter === af.value ? "var(--accent-primary)" : "transparent",
-                  color: assigneeFilter === af.value ? "white" : "var(--text-tertiary)",
-                  transition: "all 0.15s",
-                }}
-              >
-                {af.label}
-              </button>
-            ))}
+          {/* Compact 3-Dropdown Filter Strip (All filters visible, zero clutter) */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+            <select
+              className="form-input"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by status"
+              style={{ height: 30, padding: "0 6px", fontSize: 11.5 }}
+            >
+              <option value="all">All Status</option>
+              {STATUS_OPTIONS.map((s) => (
+                <option key={s.value} value={s.value}>{s.label}</option>
+              ))}
+            </select>
+
+            <select
+              className="form-input"
+              value={channelFilter}
+              onChange={(e) => setChannelFilter(e.target.value)}
+              aria-label="Filter by channel"
+              style={{ height: 30, padding: "0 6px", fontSize: 11.5 }}
+            >
+              <option value="all">All Channels</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="instagram">Instagram</option>
+              <option value="facebook">Facebook</option>
+              <option value="telegram">Telegram</option>
+              <option value="email">Email</option>
+            </select>
+
+            <select
+              className="form-input"
+              value={assigneeFilter}
+              onChange={(e) => setAssigneeFilter(e.target.value)}
+              aria-label="Filter by assignee"
+              style={{ height: 30, padding: "0 6px", fontSize: 11.5 }}
+            >
+              <option value="all">Everyone</option>
+              <option value="me">Mine</option>
+              <option value="unassigned">Unassigned</option>
+              <option value="others">Others</option>
+            </select>
           </div>
-
-          {/* Simulator toggle */}
-          <button
-            className={`btn ${simulatorMode ? "btn-primary" : "btn-secondary"}`}
-            onClick={() => { setSimulatorMode(!simulatorMode); if (!simulatorMode) setActiveConv(null); }}
-            style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
-          >
-            <FlaskConical size={16} /> {simulatorMode ? "Exit Simulator" : "AI Simulator"}
-          </button>
-
-          {/* Quick Broadcast button */}
-          <button
-            className="btn btn-secondary"
-            onClick={() => setShowBroadcastModal(true)}
-            style={{ width: "100%", justifyContent: "center", marginTop: 4 }}
-          >
-            <Megaphone size={16} /> Quick Broadcast
-          </button>
         </div>
 
         <div className="conv-items">
@@ -2167,154 +2188,171 @@ export default function ConversationsPage() {
           </>
         ) : activeConv ? (
           <>
-            {/* ── Chat Header ── */}
-            <div className="chat-header" style={{ flexShrink: 0 }}>
-              <button className="chat-back-btn" onClick={() => setMobileChatOpen(false)} title="Back to conversations">
-                <ArrowLeft size={20} />
-              </button>
-              <div className="chat-header-info">
-                <div className="conv-avatar" style={{ width: 38, height: 38, fontSize: 12, background: activeConv.customer?.profile_pic_url ? "transparent" : "var(--accent-gradient)" }}>
-                  {activeConv.customer?.profile_pic_url ? (
-                    <img src={activeConv.customer.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
-                  ) : (
-                    activeConv.customer?.name?.split(" ").map(n => n[0]).join("")
-                  )}
-                </div>
-                <div>
-                  <div className="chat-header-name">{activeConv.customer?.name}</div>
-                  <div className="chat-header-status" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {CHANNEL_ICON[activeConv.channel]} {activeConv.channel === "instagram" ? "Instagram" : activeConv.channel === "facebook" ? "Facebook" : activeConv.channel === "telegram" ? "Telegram" : activeConv.channel === "email" ? "Email" : "WhatsApp"}
-                    <span style={{ color: "var(--text-tertiary)" }}>•</span>
-                    {activeConv.customer?.phone || activeConv.customer?.platform_id?.slice(0, 8) + "..."}
+            {/* ── Clean Two-Tier Chat Header (Every control visible, zero clipping) ── */}
+            <div className="inbox-v2-chat-header" style={{ flexShrink: 0, borderBottom: "1px solid var(--border-subtle)", background: "var(--bg-secondary)" }}>
+              {/* Tier 1: Customer Identity + Primary Controls */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 16px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <button type="button" className="chat-back-btn" onClick={() => setMobileChatOpen(false)} title="Back to conversations">
+                    <ArrowLeft size={18} />
+                  </button>
+                  <div className="conv-avatar" style={{ width: 36, height: 36, fontSize: 12, flexShrink: 0, background: activeConv.customer?.profile_pic_url ? "transparent" : "var(--accent-primary)" }}>
+                    {activeConv.customer?.profile_pic_url ? (
+                      <img src={activeConv.customer.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+                    ) : (
+                      activeConv.customer?.name?.split(" ").map(n => n[0]).join("")
+                    )}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="chat-header-name" style={{ fontSize: 14.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {activeConv.customer?.name}
+                    </div>
+                    <div className="chat-header-status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-tertiary)" }}>
+                      {CHANNEL_ICON[activeConv.channel]} {activeConv.channel === "instagram" ? "Instagram" : activeConv.channel === "facebook" ? "Facebook" : activeConv.channel === "telegram" ? "Telegram" : activeConv.channel === "email" ? "Email" : "WhatsApp"}
+                      <span>·</span>
+                      <span>{activeConv.customer?.phone || activeConv.customer?.platform_id?.slice(0, 10)}</span>
+                    </div>
                   </div>
                 </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                  {/* Pause AI / Resume AI */}
+                  <button
+                    type="button"
+                    onClick={handleToggleAi}
+                    disabled={togglingAi}
+                    title={aiPausedForConv ? "Resume AI auto-replies" : "Pause AI — take over this conversation"}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "6px 11px",
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      background: aiPausedForConv ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.12)",
+                      color: aiPausedForConv ? "var(--accent-green)" : "var(--accent-orange)",
+                      border: `1px solid ${aiPausedForConv ? "rgba(16,185,129,0.28)" : "rgba(245,158,11,0.28)"}`,
+                      opacity: togglingAi ? 0.5 : 1,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {togglingAi ? <Loader2 size={13} className="spin" /> : aiPausedForConv ? <Play size={13} /> : <Pause size={13} />}
+                    <span>{aiPausedForConv ? "Resume AI" : "Pause AI"}</span>
+                  </button>
+
+                  {/* Customer Info Drawer Toggle */}
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showInfoPanel ? "btn-primary" : "btn-secondary"}`}
+                    title="Toggle customer details"
+                    onClick={() => setShowInfoPanel(!showInfoPanel)}
+                    style={{ padding: "6px 10px", fontSize: 12, gap: 5 }}
+                  >
+                    <User size={14} />
+                    <span>Details</span>
+                  </button>
+                </div>
               </div>
-              <div className="chat-header-actions" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                {/* Negative sentiment indicator */}
-                {(activeConv.tags || []).some(t => t.startsWith("sentiment:negative") || t.startsWith("sentiment:urgent")) && (
-                  <span style={{
-                    display: "flex", alignItems: "center", gap: 3,
-                    padding: "3px 8px", borderRadius: 12, fontSize: 10, fontWeight: 600,
-                    background: "rgba(255, 82, 82, 0.15)", color: "var(--accent-red)",
-                    border: "1px solid rgba(255, 82, 82, 0.3)",
-                  }}>
-                    🔴 {(activeConv.tags || []).find(t => t.startsWith("sentiment:"))?.replace("sentiment:", "") || "Negative"}
-                  </span>
-                )}
-                {/* AI Escalation indicator */}
-                {(activeConv.tags || []).some(t => t.startsWith("escalated:")) && (
-                  <span style={{
-                    display: "flex", alignItems: "center", gap: 4,
-                    padding: "4px 10px", borderRadius: 12, fontSize: 11, fontWeight: 700,
-                    background: "linear-gradient(135deg, rgba(231, 76, 60, 0.15), rgba(192, 57, 43, 0.15))",
-                    color: "#e74c3c",
-                    border: "1px solid rgba(231, 76, 60, 0.4)",
-                    animation: "pulse 2s ease-in-out infinite",
-                  }}>
-                    <AlertTriangle size={12} /> AI Escalated — Needs Human
-                  </span>
-                )}
-                {/* Search in conversation */}
+
+              {/* Tier 2: Action Toolbar (Wraps cleanly — every icon & label visible) */}
+              <div style={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+                padding: "8px 16px",
+                borderTop: "1px solid var(--border-subtle)",
+                background: "var(--bg-primary)",
+              }}>
+                {/* Status selector */}
+                <select
+                  value={activeConv.status || "new"}
+                  onChange={(e) => updateConvStatus(e.target.value)}
+                  aria-label="Conversation status"
+                  style={{
+                    height: 28,
+                    padding: "0 10px",
+                    borderRadius: 6,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    border: `1px solid ${statusColor}44`,
+                    background: `${statusColor}14`,
+                    color: statusColor,
+                    cursor: "pointer",
+                  }}
+                >
+                  {STATUS_OPTIONS.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
+                  ))}
+                </select>
+
+                {/* Assign / Snooze / Notes */}
+                <ConversationControls
+                  conversation={activeConv}
+                  onRefresh={refreshActiveConv}
+                />
+
                 <button
-                  className="topbar-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
                   title="Search in conversation"
                   onClick={() => setShowConvSearch(!showConvSearch)}
+                  style={{ height: 28, padding: "0 10px", fontSize: 11.5, gap: 5 }}
                 >
-                  <Search size={16} />
+                  <Search size={13} />
+                  <span>Find</span>
                 </button>
-                {/* Summarize button */}
+
                 <button
-                  className="topbar-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
                   title="Summarize conversation"
                   onClick={handleSummarize}
                   disabled={summarizing}
-                  style={{ position: "relative" }}
+                  style={{ height: 28, padding: "0 10px", fontSize: 11.5, gap: 5 }}
                 >
-                  {summarizing ? <Loader2 size={16} className="spin" /> : <FileText size={16} />}
+                  {summarizing ? <Loader2 size={13} className="spin" /> : <FileText size={13} />}
+                  <span>Summary</span>
                 </button>
-                {/* Pause AI / Resume AI button */}
-                <button
-                  onClick={handleToggleAi}
-                  disabled={togglingAi}
-                  title={aiPausedForConv ? "Resume AI auto-replies" : "Pause AI — take over this conversation"}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "5px 12px",
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    background: aiPausedForConv
-                      ? "rgba(59,165,92,0.15)"
-                      : "rgba(248,165,50,0.15)",
-                    color: aiPausedForConv ? "var(--accent-green)" : "var(--accent-orange)",
-                    border: `1px solid ${aiPausedForConv ? "rgba(59,165,92,0.3)" : "rgba(248,165,50,0.3)"}`,
-                    opacity: togglingAi ? 0.5 : 1,
-                    cursor: "pointer",
-                    transition: "all 0.15s ease",
-                  }}
-                >
-                  {togglingAi ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : aiPausedForConv ? (
-                    <Play size={13} />
-                  ) : (
-                    <Pause size={13} />
-                  )}
-                  <span>{aiPausedForConv ? "Resume AI" : "Pause AI"}</span>
-                </button>
-                {/* Assignee badge (if assigned) */}
+
+                {/* Assignee badge */}
                 {(() => {
                   const assignee = getAssigneeInfo(activeConv.assigned_to);
                   if (!assignee) return null;
                   return (
                     <span title={`Assigned to ${assignee.name || assignee.email}`} style={{
-                      display: "flex", alignItems: "center", gap: 6,
-                      padding: "3px 10px 3px 3px", borderRadius: 20,
-                      fontSize: 11, fontWeight: 600,
-                      background: "var(--bg-glass)", border: "1px solid var(--border-subtle)",
+                      display: "inline-flex", alignItems: "center", gap: 5,
+                      padding: "3px 9px", borderRadius: 6, fontSize: 11.5, fontWeight: 500,
+                      background: "var(--bg-secondary)", border: "1px solid var(--border-subtle)",
                       color: "var(--text-secondary)",
                     }}>
-                      <span style={{
-                        width: 20, height: 20, borderRadius: "50%",
-                        background: assignee.role === "owner"
-                          ? "linear-gradient(135deg,#f59e0b,#ef4444)"
-                          : assignee.role === "admin"
-                            ? "linear-gradient(135deg,#a855f7,#6C5CE7)"
-                            : "var(--accent-gradient)",
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        fontSize: 10, fontWeight: 700, color: "#fff",
-                      }}>
-                        {(assignee.name || assignee.email || "?").charAt(0).toUpperCase()}
-                      </span>
                       {assignee.display_name || assignee.name?.split(" ")[0] || "Member"}
                     </span>
                   );
                 })()}
-                {/* Conversation Controls: assign / snooze / notes */}
-                <ConversationControls
-                  conversation={activeConv}
-                  onRefresh={refreshActiveConv}
-                />
-                {/* Status selector */}
-                <select
-                  value={activeConv.status || "new"}
-                  onChange={(e) => updateConvStatus(e.target.value)}
-                  style={{
-                    padding: "4px 10px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                    border: `1px solid ${statusColor}33`, background: `${statusColor}15`,
-                    color: statusColor, cursor: "pointer", outline: "none",
-                    fontFamily: "var(--font-family)",
-                  }}
-                >
-                  {STATUS_OPTIONS.map((s) => (
-                    <option key={s.value} value={s.value} style={{ background: "var(--bg-secondary)", color: "var(--text-primary)" }}>{s.label}</option>
-                  ))}
-                </select>
-                <button className="topbar-btn" title="Toggle info panel" onClick={() => setShowInfoPanel(!showInfoPanel)}>
-                  <User size={16} />
-                </button>
+
+                {/* Escalation / negative sentiment badges */}
+                {(activeConv.tags || []).some(t => t.startsWith("escalated:")) && (
+                  <span style={{
+                    display: "inline-flex", alignItems: "center", gap: 4,
+                    padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                    background: "rgba(239, 68, 68, 0.12)", color: "var(--accent-red)",
+                    border: "1px solid rgba(239, 68, 68, 0.3)",
+                  }}>
+                    <AlertTriangle size={12} /> Escalated
+                  </span>
+                )}
+                {(activeConv.tags || []).some(t => t.startsWith("sentiment:negative") || t.startsWith("sentiment:urgent")) && (
+                  <span style={{
+                    display: "inline-flex", alignItems: "center", gap: 4,
+                    padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                    background: "rgba(239, 68, 68, 0.12)", color: "var(--accent-red)",
+                    border: "1px solid rgba(239, 68, 68, 0.25)",
+                  }}>
+                    {(activeConv.tags || []).find(t => t.startsWith("sentiment:"))?.replace("sentiment:", "") || "Negative"}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2347,9 +2385,9 @@ export default function ConversationsPage() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* ── Quick Actions Bar ── */}
+            {/* ── Quick Actions Bar (wraps cleanly — every action visible) ── */}
             <div style={{
-              display: "flex", alignItems: "center", gap: 6, padding: "8px 16px",
+              display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, padding: "8px 16px",
               borderTop: "1px solid var(--border-subtle)", background: "var(--bg-secondary)",
               flexShrink: 0,
             }}>
@@ -2641,12 +2679,45 @@ export default function ConversationsPage() {
         )}
       </div>
 
-      {/* ═══════ RIGHT PANEL: Customer Info ═══════ */}
-      {showInfoPanel && activeConv && !simulatorMode && (
+      {/* ═══════ RIGHT PANEL: Customer Info (Docked on wide desktop, slide-over drawer on laptops) ═══════ */}
+      {drawerInfoPanel && (
+        <div
+          onClick={() => setShowInfoPanel(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.45)",
+            zIndex: 89,
+          }}
+        />
+      )}
+      {(dockInfoPanel || drawerInfoPanel) && (
         <div style={{
-          borderLeft: "1px solid var(--border-subtle)", background: "var(--bg-secondary)",
-          display: "flex", flexDirection: "column", overflow: "hidden",
+          borderLeft: "1px solid var(--border-subtle)",
+          background: "var(--bg-secondary)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          ...(drawerInfoPanel
+            ? {
+                position: "fixed",
+                top: 58,
+                right: 0,
+                bottom: 0,
+                width: "min(340px, 92vw)",
+                zIndex: 90,
+                boxShadow: "-12px 0 32px rgba(0, 0, 0, 0.35)",
+              }
+            : {}),
         }}>
+          {drawerInfoPanel && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)" }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>Customer Details</span>
+              <button type="button" onClick={() => setShowInfoPanel(false)} className="topbar-btn" aria-label="Close details">
+                <X size={16} />
+              </button>
+            </div>
+          )}
           {/* Customer header */}
           <div style={{ padding: "var(--space-lg)", borderBottom: "1px solid var(--border-subtle)", textAlign: "center" }}>
             <div style={{

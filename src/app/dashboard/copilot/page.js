@@ -85,27 +85,72 @@ export default function CopilotPage() {
   const [chatMessages, setChatMessages] = useState([]);  // persisted messages for active chat
   const [loadingChats, setLoadingChats] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);  // Closed by default (mobile-friendly)
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [editingChatId, setEditingChatId] = useState(null);
   const [editTitle, setEditTitle] = useState("");
   const [input, setInput] = useState("");
   const [thinkingText, setThinkingText] = useState("");
   const messagesEndRef = useRef(null);
+  const activeChatIdRef = useRef(null);
 
-  // useChat hook — uses the active chat's messages as initial state
+  useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+  }, [activeChatId]);
+
+  useEffect(() => {
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+
+  // ─── Save a message to DB ───
+  const saveMessage = useCallback(async (chatId, role, content) => {
+    if (!chatId || !content) return;
+    try {
+      const res = await fetch(`/api/copilot/chats/${chatId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role, content }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        console.warn("[Copilot] Failed to save message:", err.error || res.status);
+      }
+    } catch (e) {
+      console.warn("[Copilot] Failed to save message:", e);
+    }
+  }, []);
+
+  // ─── Auto-title chat from first user message ───
+  const autoTitleChat = useCallback(async (chatId, firstUserText) => {
+    if (!chatId || !firstUserText || firstUserText.trim().length < 2) return;
+    const cleaned = stripMentionEncoding(firstUserText).trim();
+    const title = cleaned.slice(0, 50) + (cleaned.length > 50 ? "..." : "");
+    try {
+      const res = await fetch(`/api/copilot/chats/${chatId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (res.ok) {
+        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, title } : c)));
+      }
+    } catch {
+      // Non-critical
+    }
+  }, []);
+
+  // useChat hook — AI SDK v6 passes { message, messages } to onFinish
   const { messages, sendMessage, status, error, clearError, setMessages } = useChat({
     api: "/api/chat",
     onError: (err) => console.error("[Copilot] useChat error:", err),
-    onFinish: (message) => {
-      // Persist the assistant's response to the database
-      if (activeChatId && message) {
-        const text = getMessageText(message);
+    onFinish: (event) => {
+      const finishedMsg = event?.message || event;
+      const chatId = activeChatIdRef.current;
+      if (chatId && finishedMsg) {
+        const text = getMessageText(finishedMsg);
         if (text) {
-          saveMessage(activeChatId, "assistant", text);
+          saveMessage(chatId, "assistant", text);
         }
-        // Auto-title the chat from the first user message
-        autoTitleChat(activeChatId);
       }
     },
   });
@@ -129,21 +174,8 @@ export default function CopilotPage() {
   useEffect(() => { fetchChats(); }, [fetchChats]);
 
   // ─── Create new chat ───
-  const MAX_CHATS = 3; // Limit: 3 chats per account
   const createNewChat = async () => {
     try {
-      // Check if we've hit the chat limit (excluding pinned chats)
-      const nonPinnedChats = chats.filter(c => !c.pinned);
-      if (nonPinnedChats.length >= MAX_CHATS) {
-        // Delete the oldest non-pinned chat to make room
-        const oldest = nonPinnedChats[nonPinnedChats.length - 1];
-        if (oldest) {
-          console.log(`[Copilot] Chat limit reached — deleting oldest chat: ${oldest.title}`);
-          await fetch(`/api/copilot/chats/${oldest.id}`, { method: "DELETE" });
-          setChats(prev => prev.filter(c => c.id !== oldest.id));
-        }
-      }
-
       const res = await fetch("/api/copilot/chats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -151,10 +183,12 @@ export default function CopilotPage() {
       });
       const data = await res.json();
       if (data.chat) {
-        setChats(prev => [data.chat, ...prev.filter(c => c.id !== data.chat.id)]);
+        setChats((prev) => [data.chat, ...prev.filter((c) => c.id !== data.chat.id)]);
+        activeChatIdRef.current = data.chat.id;
         setActiveChatId(data.chat.id);
         setChatMessages([]);
         setMessages([]);
+        if (isMobile) setSidebarOpen(false);
       }
     } catch (e) {
       console.error("[Copilot] Failed to create chat:", e);
@@ -164,57 +198,27 @@ export default function CopilotPage() {
   // ─── Load a chat ───
   const loadChat = async (chatId) => {
     setLoadingMessages(true);
+    activeChatIdRef.current = chatId;
     setActiveChatId(chatId);
+    if (isMobile) setSidebarOpen(false);
     try {
       const res = await fetch(`/api/copilot/chats/${chatId}`);
       const data = await res.json();
-      if (data.messages) {
+      if (res.ok && Array.isArray(data.messages)) {
         setChatMessages(data.messages);
-        // Load messages into useChat for continuation
-        setMessages(data.messages.map(m => ({
-          id: m.id,
-          role: m.role,
-          parts: [{ type: "text", text: m.content }],
-        })));
+        setMessages(
+          data.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            parts: [{ type: "text", text: m.content }],
+          }))
+        );
       }
     } catch (e) {
       console.error("[Copilot] Failed to load chat:", e);
     } finally {
       setLoadingMessages(false);
-    }
-  };
-
-  // ─── Save a message to DB ───
-  const saveMessage = async (chatId, role, content) => {
-    try {
-      await fetch(`/api/copilot/chats/${chatId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role, content }),
-      });
-    } catch (e) {
-      console.warn("[Copilot] Failed to save message:", e);
-    }
-  };
-
-  // ─── Auto-title chat from first message ───
-  const autoTitleChat = async (chatId) => {
-    const firstUserMsg = messages.find(m => m.role === "user");
-    if (!firstUserMsg) return;
-    const text = getMessageText(firstUserMsg);
-    if (!text || text.length < 5) return;
-
-    // Generate a title (first 50 chars of the user's first message)
-    const title = text.slice(0, 50).trim() + (text.length > 50 ? "..." : "");
-    try {
-      await fetch(`/api/copilot/chats/${chatId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title }),
-      });
-      setChats(prev => prev.map(c => c.id === chatId ? { ...c, title } : c));
-    } catch (e) {
-      // Non-critical
     }
   };
 
@@ -324,19 +328,22 @@ export default function CopilotPage() {
     const userInput = input;
 
     // Create a chat if none is active, then send the message
-    let chatId = activeChatId;
+    let chatId = activeChatIdRef.current;
+    let isFirstMessage = messages.length === 0;
     if (!chatId) {
       try {
         const res = await fetch("/api/copilot/chats", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: "New Chat" }),
+          body: JSON.stringify({ title: stripMentionEncoding(userInput).trim().slice(0, 50) || "New Chat" }),
         });
         const data = await res.json();
         if (data.chat) {
-          setChats(prev => [data.chat, ...prev]);
+          setChats((prev) => [data.chat, ...prev]);
+          activeChatIdRef.current = data.chat.id;
           setActiveChatId(data.chat.id);
           chatId = data.chat.id;
+          isFirstMessage = false; // already titled on creation
         }
       } catch (err) {
         console.error("[Copilot] Failed to create chat:", err);
@@ -348,11 +355,15 @@ export default function CopilotPage() {
 
     clearError?.();
     setThinkingText(getThinkingMessage(userInput));
-    sendMessage({ text: userInput });
-
-    // Save user message to DB
-    saveMessage(chatId, "user", userInput);
     setInput("");
+
+    // Persist user message immediately and title if this was a blank "New Chat"
+    saveMessage(chatId, "user", userInput);
+    if (isFirstMessage) {
+      autoTitleChat(chatId, userInput);
+    }
+
+    sendMessage({ text: userInput });
   };
 
   // ─── Thinking message ───

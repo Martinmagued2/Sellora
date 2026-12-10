@@ -220,9 +220,9 @@ export default function CustomersPage() {
   };
 
   return (
-    <div style={{ display: "flex", height: "calc(100vh - 64px)", margin: "calc(var(--space-xl) * -1)" }}>
+    <div style={{ display: "flex", minHeight: "calc(100vh - 64px)", margin: "calc(var(--space-xl) * -1)" }}>
       {/* ═══ Main Customer List ═══ */}
-      <div style={{ flex: 1, padding: "var(--space-xl)", overflowY: "auto", borderRight: activeCustomer ? "1px solid var(--border-subtle)" : "none" }}>
+      <div style={{ flex: 1, padding: "var(--space-xl)", overflowY: "auto" }}>
         <div className="page-header" style={{ marginBottom: "var(--space-md)" }}>
           <h1>Customers</h1>
           <div className="page-header-actions">
@@ -431,182 +431,14 @@ export default function CustomersPage() {
         </div>
       </div>
 
-      {/* ═══ Customer Enrichment Slide-over Panel ═══ */}
-      {activeCustomer && (
-        <div style={{ width: 400, background: "var(--bg-secondary)", display: "flex", flexDirection: "column", animation: "slideInRight 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)" }}>
-          
-          {/* Header */}
-          <div style={{ padding: "var(--space-lg)", borderBottom: "1px solid var(--border-subtle)", position: "relative" }}>
-            <button onClick={() => setActiveCustomer(null)} style={{ position: "absolute", top: 16, right: 16, background: "none", border: "none", color: "var(--text-tertiary)", cursor: "pointer" }}>
-              <X size={18} />
-            </button>
-            
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", marginTop: "var(--space-sm)" }}>
-              <div style={{ width: 64, height: 64, borderRadius: "50%", background: activeCustomer.profile_pic_url ? "transparent" : "var(--accent-gradient)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24, fontWeight: 700 }}>
-                {activeCustomer.profile_pic_url ? (
-                  <img src={activeCustomer.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
-                ) : (
-                  activeCustomer.name?.split(" ").map(n => n[0]).join("") || "?"
-                )}
-              </div>
-              <div>
-                <h2 style={{ fontSize: "var(--font-size-xl)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
-                  {activeCustomer.name}
-                </h2>
-                <div style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
-                  {getChannelIcon(activeCustomer.platform)} Via {activeCustomer.platform}
-                  {activeCustomer.is_returning && <span style={{ marginLeft: 4, padding: "2px 6px", background: "rgba(59,165,92,0.1)", color: "var(--accent-green)", borderRadius: 10, fontSize: 10, fontWeight: 600 }}>Returning</span>}
-                </div>
-              </div>
-            </div>
-            
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-sm)", marginTop: "var(--space-lg)" }}>
-              <div style={{ background: "var(--bg-card)", padding: "var(--space-sm)", borderRadius: 12, textAlign: "center", border: "1px solid var(--border-subtle)" }}>
-                <div style={{ fontSize: "var(--font-size-2xl)", fontWeight: 800, color: "var(--accent-primary-light)" }}>{activeCustomer.total_orders || 0}</div>
-                <div style={{ fontSize: 10, color: "var(--text-tertiary)", textTransform: "uppercase" }}>Orders</div>
-              </div>
-              <div style={{ background: "var(--bg-card)", padding: "var(--space-sm)", borderRadius: 12, textAlign: "center", border: "1px solid var(--border-subtle)" }}>
-                <div style={{ fontSize: "var(--font-size-2xl)", fontWeight: 800, color: "var(--accent-green)" }}>{activeCustomer.total_spent?.toLocaleString() || 0}</div>
-                <div style={{ fontSize: 10, color: "var(--text-tertiary)", textTransform: "uppercase" }}>EGP Spent</div>
-              </div>
-            </div>
-          </div>
-
-          <div style={{ flex: 1, overflowY: "auto", padding: "var(--space-lg)" }}>
-            
-            {/* Action Bar */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-md)" }}>
-              <h3 style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", textTransform: "uppercase", letterSpacing: 1 }}>Profile Details</h3>
-              <button 
-                onClick={() => setEditMode(!editMode)} 
-                className={`btn btn-sm ${editMode ? "btn-secondary" : ""}`}
-                style={{ background: editMode ? "" : "rgba(108, 92, 231, 0.1)", color: editMode ? "" : "var(--accent-primary-light)", border: "none" }}
-              >
-                {editMode ? "Cancel" : <><Edit size={14} /> Enrich Profile</>}
-              </button>
-            </div>
-
-            {/* View/Edit Mode */}
-            {editMode ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)", background: "var(--bg-card)", padding: "var(--space-md)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Full Name</label>
-                  <input type="text" className="form-input" value={editForm.name} onChange={e => setEditForm({...editForm, name: e.target.value})} />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Phone Number</label>
-                  <input type="text" className="form-input" value={editForm.phone} onChange={e => setEditForm({...editForm, phone: e.target.value})} placeholder="+20 1..." />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Email</label>
-                  <input type="email" className="form-input" value={editForm.email} onChange={e => setEditForm({...editForm, email: e.target.value})} placeholder="customer@email.com" />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Shipping Address</label>
-                  <textarea className="form-input" value={editForm.address} onChange={e => setEditForm({...editForm, address: e.target.value})} rows={2} />
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Tags</label>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                    {editForm.tags.map(tag => (
-                      <span key={tag} style={{ padding: "4px 8px", background: "var(--bg-tertiary)", borderRadius: 8, fontSize: 11, display: "flex", alignItems: "center", gap: 4 }}>
-                        {tag} <X size={10} style={{ cursor: "pointer" }} onClick={() => removeTag(tag)} />
-                      </span>
-                    ))}
-                  </div>
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <input type="text" className="form-input" value={newTag} onChange={e => setNewTag(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), addTag())} placeholder="Add tag..." style={{ padding: "6px 10px", fontSize: 12 }} />
-                    <button type="button" onClick={addTag} className="btn btn-secondary" style={{ padding: "6px 10px" }}><Plus size={14} /></button>
-                  </div>
-                </div>
-                <button onClick={handleSaveEnrichment} disabled={saving} className="btn btn-primary" style={{ width: "100%", marginTop: "var(--space-sm)" }}>
-                  {saving ? <><Loader2 size={14} className="spin"/> Saving...</> : <><Save size={14}/> Save Profile</>}
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)" }}>
-                <div style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-md)" }}>
-                  <Phone size={16} style={{ color: "var(--text-tertiary)", marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>Phone</div>
-                    <div style={{ fontSize: "var(--font-size-sm)", fontWeight: 500 }}>{activeCustomer.phone || <em style={{ color: "var(--text-tertiary)" }}>Not provided</em>}</div>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-md)" }}>
-                  <Mail size={16} style={{ color: "var(--text-tertiary)", marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>Email</div>
-                    <div style={{ fontSize: "var(--font-size-sm)", fontWeight: 500 }}>{activeCustomer.email || <em style={{ color: "var(--text-tertiary)" }}>Not provided</em>}</div>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-md)" }}>
-                  <MapPin size={16} style={{ color: "var(--text-tertiary)", marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>Address</div>
-                    <div style={{ fontSize: "var(--font-size-sm)", fontWeight: 500 }}>{activeCustomer.address || <em style={{ color: "var(--text-tertiary)" }}>Not provided</em>}</div>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-md)" }}>
-                  <Target size={16} style={{ color: "var(--text-tertiary)", marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>Tags</div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
-                      {(activeCustomer.tags || []).length > 0 ? activeCustomer.tags.map(tag => (
-                        <span key={tag} style={{ padding: "2px 8px", background: "var(--bg-glass)", border: "1px solid var(--border-medium)", borderRadius: 10, fontSize: 10, fontWeight: 600 }}>{tag}</span>
-                      )) : <em style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)" }}>No tags</em>}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Conversation History */}
-            <h3 style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", textTransform: "uppercase", letterSpacing: 1, marginTop: "var(--space-2xl)", marginBottom: "var(--space-md)" }}>Conversations</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-sm)" }}>
-              {customerConvs.length === 0 ? <p style={{ fontSize: 12, color: "var(--text-tertiary)" }}>No conversations found</p> : null}
-              {customerConvs.map(conv => (
-                <div key={conv.id} style={{ background: "var(--bg-card)", padding: "var(--space-md)", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}>
-                      <MessageCircle size={12}/> {conv.status}
-                    </span>
-                    <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>{formatDate(conv.created_at)}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                    {(conv.tags || []).map(t => (
-                      <span key={t} style={{ fontSize: 9, padding: "1px 6px", background: "var(--bg-glass)", borderRadius: 8, color: "var(--text-secondary)" }}>{t.replace('intent:', '')}</span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Order History */}
-            <h3 style={{ fontSize: "var(--font-size-sm)", color: "var(--text-tertiary)", textTransform: "uppercase", letterSpacing: 1, marginTop: "var(--space-2xl)", marginBottom: "var(--space-md)" }}>Recent Orders</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-sm)", paddingBottom: "var(--space-xl)" }}>
-               {customerOrders.length === 0 ? <p style={{ fontSize: 12, color: "var(--text-tertiary)" }}>No orders found</p> : null}
-              {customerOrders.map(order => (
-                <div key={order.id} style={{ background: "var(--bg-card)", padding: "var(--space-md)", borderRadius: 12, border: "1px solid var(--border-subtle)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-primary-light)" }}>{order.order_number}</span>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent-green)" }}>{order.total} EGP</span>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>{order.status}</span>
-                    <span style={{ fontSize: 10, color: "var(--text-tertiary)" }}>{new Date(order.created_at).toLocaleDateString()}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ═══ Customer CRM Panel (full CRM view with timeline, notes, tasks) ═══ */}
+      {/* ═══ Unified Customer CRM Drawer (single screen — no overlapping panels) ═══ */}
       {activeCustomer && (
         <CustomerCRMPanel
           customer={activeCustomer}
-          onClose={() => setActiveCustomer(null)}
+          onClose={() => {
+            setActiveCustomer(null);
+            fetchCustomers();
+          }}
         />
       )}
     </div>

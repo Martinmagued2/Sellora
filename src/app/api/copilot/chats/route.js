@@ -61,9 +61,8 @@ export async function POST(req) {
 
     const db = admin();
 
-    // ─── Enforce 3-chat limit ───
-    // Count non-pinned chats. If at limit, delete the oldest non-pinned chat.
-    const MAX_CHATS = 3;
+    // ─── Enforce generous 50-chat retention limit (non-pinned) ───
+    const MAX_CHATS = 50;
     const { data: existingChats } = await db
       .from("copilot_chats")
       .select("id, pinned, updated_at")
@@ -72,9 +71,7 @@ export async function POST(req) {
       .order("updated_at", { ascending: true });
 
     if (existingChats && existingChats.length >= MAX_CHATS) {
-      // Delete the oldest non-pinned chat
       const oldest = existingChats[0];
-      console.log(`[COPILOT-CHATS] Chat limit reached — deleting oldest chat: ${oldest.id}`);
       await db.from("copilot_chats").delete().eq("id", oldest.id);
     }
 

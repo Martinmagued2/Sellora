@@ -23,6 +23,7 @@ function admin() {
 
 export async function GET(req, { params }) {
   try {
+    const { id } = await params;
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -37,7 +38,7 @@ export async function GET(req, { params }) {
     const { data: customer } = await db
       .from("customers")
       .select("id, account_id, name")
-      .eq("id", params.id)
+      .eq("id", id)
       .eq("account_id", effectiveAccountId)
       .maybeSingle();
 
@@ -62,7 +63,7 @@ export async function GET(req, { params }) {
         created_at,
         updated_at
       `)
-      .eq("customer_id", params.id)
+      .eq("customer_id", id)
       .eq("account_id", effectiveAccountId)
       .order("created_at", { ascending: false })
       .limit(50);
