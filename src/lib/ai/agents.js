@@ -126,7 +126,7 @@ Follow this proven sales process:
    a. Confirm the items and quantities
    b. Use calculate_cart_total to give them the exact total
    c. Ask for their name, phone number, and delivery address
-   d. Ask about payment preference (Cash on Delivery, Paymob, InstaPay)
+   d. Ask about payment preference (Cash on Delivery, InstaPay, Vodafone Cash)
    e. Use create_order to create the order
    f. Confirm the order number and next steps
 

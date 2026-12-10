@@ -2235,7 +2235,7 @@ Write ONLY the translation, no preamble. Preserve the tone, intent, and any name
     // ─── PAYMENT TOOLS ───
 
     send_payment_link: tool({
-      description: "Generate and send a Paymob payment link for an order. Use when the seller says 'send payment link', 'charge customer', 'collect payment', or when a customer needs to pay for an order. The link is sent directly to the customer's chat (WhatsApp/Instagram/Facebook).",
+      description: "Generate and send a Sellora InstaPay / Wallet / COD checkout link for an order. Use when the seller says 'send payment link', 'collect payment', or when a customer needs payment details for an order.",
       inputSchema: z.object({
         order_id: z.string().describe("The order ID to generate a payment link for"),
         message: z.string().optional().describe("Optional custom message to include with the payment link"),
@@ -2265,33 +2265,18 @@ Write ONLY the translation, no preamble. Preserve the tone, intent, and any name
             };
           }
 
-          // Generate Paymob checkout link
-          const checkoutResponse = await fetch(
-            `${process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com"}/api/paymob/order-checkout`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ orderId: order_id }),
-            }
-          );
-
-          const checkoutData = await checkoutResponse.json();
-
-          if (!checkoutResponse.ok || !checkoutData.payment_link) {
-            return {
-              success: false,
-              error: `Failed to generate payment link: ${checkoutData.error || "Unknown error"}`,
-            };
-          }
+          // Generate Sellora InstaPay / Wallet checkout link
+          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com").replace(/\/$/, "");
+          const paymentLink = `${appUrl}/checkout/${order_id}`;
 
           // Update the order with the payment link
           await supabase
             .from("orders")
-            .update({ payment_link: checkoutData.payment_link })
+            .update({ payment_link: paymentLink })
             .eq("id", order_id);
 
           // If the seller wants to send the link to the customer, do it via message_customer
-          const defaultMessage = `Hi ${order.customer?.name || ""}! Your order ${order.order_number} is ready. Total: ${order.total} ${order.currency}. Pay here: ${checkoutData.payment_link}`;
+          const defaultMessage = `Hi ${order.customer?.name || ""}! Your order ${order.order_number} is ready. Total: ${order.total} ${order.currency}. Payment details (InstaPay / Wallet / COD): ${paymentLink}`;
           const finalMessage = message || defaultMessage;
 
           return {

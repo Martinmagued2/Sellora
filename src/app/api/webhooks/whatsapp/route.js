@@ -5,6 +5,8 @@ import { parseWebhookMessage, markMessageAsRead, fetchMediaUrl } from "@/lib/wha
 import { processIncomingMessage } from "@/lib/channels/processor";
 import { verifyMetaSignature } from "@/lib/channels/verify";
 import { logSecurityEvent } from "@/lib/security-logger";
+import { decryptToken } from "@/lib/token-encryption";
+import { claimWebhookEvent, completeWebhookEvent, failWebhookEvent } from "@/lib/webhooks/event-claim";
 import crypto from 'crypto';
 
 // Service role client for webhook processing (lazy-initialized)
@@ -130,7 +132,7 @@ export async function POST(request) {
         .single();
       if (waAccount) {
         accountId = waAccount.id;
-        waAccessToken = waAccount.whatsapp_access_token;
+        waAccessToken = waAccount.whatsapp_access_token ? decryptToken(waAccount.whatsapp_access_token) : null;
       } else {
         console.warn(`[WA-WEBHOOK] No account found for whatsapp_phone_number_id: ${message.phoneNumberId}`);
       }
@@ -152,8 +154,7 @@ export async function POST(request) {
       }
     }
 
-    // Process through the shared pipeline
-    await processIncomingMessage({
+    const processorPayload = {
       senderId: message.from,
       senderName: message.contactName || null,
       senderProfilePic: null,
@@ -164,9 +165,30 @@ export async function POST(request) {
       platformMessageId: message.messageId,
       accessToken: waAccessToken,
       accountId: accountId,
+    };
+
+    const lease = await claimWebhookEvent({
+      provider: "whatsapp",
+      externalEventId: message.messageId || `wa:${message.from}:${Date.now()}`,
+      accountId,
+      payload: { ...processorPayload, accessToken: undefined },
     });
 
-    console.log(`[WA-WEBHOOK] Successfully processed message from ${message.from}`);
+    if (!lease.claimed) {
+      return NextResponse.json({ status: "ok", duplicate: true });
+    }
+
+    try {
+      await processIncomingMessage(processorPayload);
+      await completeWebhookEvent(lease.eventId);
+      console.log(`[WA-WEBHOOK] Successfully processed message from ${message.from}`);
+    } catch (procErr) {
+      await failWebhookEvent(lease.eventId, procErr.message, {
+        attempts: lease.attempts,
+        maxAttempts: lease.maxAttempts,
+      });
+      throw procErr;
+    }
   } catch (err) {
     console.error("[WA-WEBHOOK] Error processing WhatsApp message:", err.message);
     console.error("[WA-WEBHOOK] Stack:", err.stack);

@@ -19,11 +19,12 @@ export async function POST(req, { params }) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+    const { id } = await params;
     const db = admin();
     const { data: doc } = await db
       .from("knowledge_documents")
       .select("id, account_id, title, content")
-      .eq("id", params.id)
+      .eq("id", id)
       .maybeSingle();
 
     if (!doc) return NextResponse.json({ error: "Document not found" }, { status: 404 });
@@ -40,7 +41,7 @@ export async function POST(req, { params }) {
     const { error } = await db
       .from("knowledge_documents")
       .update({ embedding, embedding_status: "completed" })
-      .eq("id", params.id);
+      .eq("id", id);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 

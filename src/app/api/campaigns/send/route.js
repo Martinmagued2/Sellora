@@ -4,6 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { sendMessage } from "@/lib/channels/meta";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 // Service role client (lazy-initialized)
 let _supabase = null;
@@ -48,6 +49,8 @@ export async function POST(req) {
       return NextResponse.json({ error: "Campaign ID is required" }, { status: 400 });
     }
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
     const supabase = getSupabase();
 
     // 1. Fetch the campaign
@@ -55,7 +58,7 @@ export async function POST(req) {
       .from("campaigns")
       .select("*")
       .eq("id", campaignId)
-      .eq("account_id", user.id)
+      .eq("account_id", acctId)
       .single();
 
     if (campaignError || !campaign) {
@@ -75,7 +78,7 @@ export async function POST(req) {
     let query = supabase
       .from("customers")
       .select("id, name, phone, channel, platform_id, tags, total_spent, total_orders")
-      .eq("account_id", user.id);
+      .eq("account_id", acctId);
 
     // Filter by channel
     if (campaignChannel !== "all") {

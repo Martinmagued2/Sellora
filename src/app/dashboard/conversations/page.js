@@ -711,28 +711,12 @@ export default function ConversationsPage() {
     if (!error && orderData) {
       // Build confirmation message
       const itemsList = orderItems.map((i) => `${i.qty}x ${i.name}`).join(", ");
-      let confirmationContent = `✅ Order created!\n\nItems: ${itemsList}\nTotal: ${subtotal} EGP\nPayment: ${orderPaymentMethod === "paymob" ? "Online Payment" : orderPaymentMethod.toUpperCase()}`;
+      let confirmationContent = `✅ Order created!\n\nItems: ${itemsList}\nTotal: ${subtotal} EGP\nPayment: ${orderPaymentMethod.replace("_", " ").toUpperCase()}`;
 
-      // Generate Paymob payment link if requested
-      let paymentUrl = null;
-      if (sendPaymentLink || orderPaymentMethod === "paymob") {
-        try {
-          const paymobRes = await fetch("/api/paymob/order-checkout", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ orderId: orderData.id }),
-          });
-          const paymobData = await paymobRes.json();
-
-          if (paymobRes.ok && paymobData.paymentLink) {
-            paymentUrl = paymobData.paymentLink;
-            confirmationContent += `\n\n💳 Pay now: ${paymentUrl}`;
-          } else {
-            console.error("Failed to generate Paymob link:", paymobData.error);
-          }
-        } catch (err) {
-          console.error("Paymob checkout error:", err);
-        }
+      // Include Sellora InstaPay / Wallet checkout link if requested
+      if (sendPaymentLink || orderPaymentMethod === "instapay" || orderPaymentMethod === "vodafone_cash") {
+        const paymentUrl = `${window.location.origin}/checkout/${orderData.id}`;
+        confirmationContent += `\n\n🔗 Payment details: ${paymentUrl}`;
       }
 
       confirmationContent += "\n\nWe'll confirm your order shortly!";
@@ -1781,24 +1765,17 @@ export default function ConversationsPage() {
                 {/* Payment method */}
                 <div className="form-group">
                   <label className="form-label">Payment Method</label>
-                  <select className="form-input" value={orderPaymentMethod} onChange={(e) => { setOrderPaymentMethod(e.target.value); if (e.target.value === "paymob") setSendPaymentLink(true); }}>
+                  <select className="form-input" value={orderPaymentMethod} onChange={(e) => { setOrderPaymentMethod(e.target.value); if (e.target.value === "instapay" || e.target.value === "vodafone_cash") setSendPaymentLink(true); }}>
                     <option value="cod">Cash on Delivery</option>
-                    <option value="paymob">💳 Paymob — Online Payment</option>
-                    <option value="vodafone_cash">Vodafone Cash</option>
                     <option value="instapay">InstaPay</option>
-                    <option value="fawry">Fawry</option>
-                    <option value="card">Card / Online</option>
+                    <option value="vodafone_cash">Vodafone Cash / Wallet</option>
+                    <option value="bank_transfer">Bank Transfer</option>
                   </select>
-                  {orderPaymentMethod !== "cod" && orderPaymentMethod !== "paymob" && (
+                  {orderPaymentMethod !== "cod" && (
                     <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--text-secondary)", cursor: "pointer" }}>
                       <input type="checkbox" checked={sendPaymentLink} onChange={(e) => setSendPaymentLink(e.target.checked)} style={{ accentColor: "var(--accent-primary)" }} />
-                      Send Paymob payment link to customer
+                      Include InstaPay / Wallet checkout link
                     </label>
-                  )}
-                  {orderPaymentMethod === "paymob" && (
-                    <div style={{ marginTop: 6, padding: "8px 12px", background: "rgba(108,92,231,0.1)", borderRadius: 8, border: "1px solid rgba(108,92,231,0.2)", fontSize: 11, color: "var(--accent-primary-light)" }}>
-                      💳 A Paymob payment link will be sent to the customer. They can pay with card, Fawry, Vodafone Cash, or InstaPay.
-                    </div>
                   )}
                 </div>
 
@@ -2921,25 +2898,17 @@ export default function ConversationsPage() {
               {/* Payment method */}
               <div className="form-group">
                 <label className="form-label">Payment Method</label>
-                <select className="form-input" value={orderPaymentMethod} onChange={(e) => { setOrderPaymentMethod(e.target.value); if (e.target.value === "paymob") setSendPaymentLink(true); }}>
+                <select className="form-input" value={orderPaymentMethod} onChange={(e) => { setOrderPaymentMethod(e.target.value); if (e.target.value === "instapay" || e.target.value === "vodafone_cash") setSendPaymentLink(true); }}>
                   <option value="cod">Cash on Delivery</option>
-                  <option value="paymob">💳 Paymob — Online Payment</option>
-                  <option value="vodafone_cash">Vodafone Cash</option>
                   <option value="instapay">InstaPay</option>
-                  <option value="fawry">Fawry</option>
-                  <option value="card">Card / Online</option>
+                  <option value="vodafone_cash">Vodafone Cash / Wallet</option>
+                  <option value="bank_transfer">Bank Transfer</option>
                 </select>
-                {/* Paymob payment link toggle */}
-                {orderPaymentMethod !== "cod" && orderPaymentMethod !== "paymob" && (
+                {orderPaymentMethod !== "cod" && (
                   <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--text-secondary)", cursor: "pointer" }}>
                     <input type="checkbox" checked={sendPaymentLink} onChange={(e) => setSendPaymentLink(e.target.checked)} style={{ accentColor: "var(--accent-primary)" }} />
-                    Send Paymob payment link to customer
+                    Include InstaPay / Wallet checkout link
                   </label>
-                )}
-                {orderPaymentMethod === "paymob" && (
-                  <div style={{ marginTop: 6, padding: "8px 12px", background: "rgba(108,92,231,0.1)", borderRadius: 8, border: "1px solid rgba(108,92,231,0.2)", fontSize: 11, color: "var(--accent-primary-light)" }}>
-                    💳 A Paymob payment link will be sent to the customer. They can pay with card, Fawry, Vodafone Cash, or InstaPay.
-                  </div>
                 )}
               </div>
 

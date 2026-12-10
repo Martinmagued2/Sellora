@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { verifyMetaSignature } from "@/lib/channels/verify";
 import { logSecurityEvent } from "@/lib/security-logger";
 import { decryptToken } from "@/lib/token-encryption";
+import { claimWebhookEvent, completeWebhookEvent, failWebhookEvent } from "@/lib/webhooks/event-claim";
 import crypto from 'crypto';
 
 let _supabase = null;
@@ -161,8 +162,7 @@ export async function POST(request) {
         .map((a) => a.payload?.url)
         .filter(Boolean);
 
-      // Process through the shared pipeline — pass DECRYPTED token
-      await processIncomingMessage({
+      const processorPayload = {
         senderId: event.senderId,
         senderName: profile?.name || null,
         senderProfilePic: profile?.profile_pic || null,
@@ -173,9 +173,30 @@ export async function POST(request) {
         platformMessageId: event.messageId,
         accessToken: igAccessToken,
         accountId: account.id,
+      };
+
+      const lease = await claimWebhookEvent({
+        provider: "instagram",
+        externalEventId: event.messageId || `ig:${event.senderId}:${Date.now()}`,
+        accountId: account.id,
+        payload: { ...processorPayload, accessToken: undefined },
       });
 
-      console.log(`[IG-WEBHOOK] Processed message from ${event.senderId}: "${event.text?.substring(0, 50)}..."`);
+      if (!lease.claimed) {
+        continue;
+      }
+
+      try {
+        await processIncomingMessage(processorPayload);
+        await completeWebhookEvent(lease.eventId);
+        console.log(`[IG-WEBHOOK] Processed message from ${event.senderId}: "${event.text?.substring(0, 50)}..."`);
+      } catch (procErr) {
+        await failWebhookEvent(lease.eventId, procErr.message, {
+          attempts: lease.attempts,
+          maxAttempts: lease.maxAttempts,
+        });
+        throw procErr;
+      }
 
     } catch (err) {
       console.error("[IG-WEBHOOK] Error processing Instagram message:", err.message);

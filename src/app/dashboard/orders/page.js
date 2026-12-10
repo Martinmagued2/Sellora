@@ -111,27 +111,11 @@ export default function OrdersPage() {
   const generatePaymentLink = async (orderId) => {
     setGeneratingLink(orderId);
     try {
-      const res = await fetch("/api/paymob/order-checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
-      });
-      const data = await res.json();
-
-      if (res.ok && data.paymentLink) {
-        // Copy to clipboard
-        await navigator.clipboard.writeText(data.paymentLink);
-        toast.success("Payment link copied to clipboard!\n\n" + data.paymentLink);
-        // Update the viewed order
-        if (viewOrder?.id === orderId) {
-          setViewOrder((prev) => ({ ...prev, payment_link: data.paymentLink, payment_method: "paymob" }));
-        }
-        fetchOrders();
-      } else {
-        toast.error("Failed to generate payment link: " + (data.error || "Unknown error"));
-      }
+      const checkoutUrl = `${window.location.origin}/checkout/${orderId}`;
+      await navigator.clipboard.writeText(checkoutUrl);
+      toast.success("InstaPay / COD checkout link copied to clipboard!");
     } catch (err) {
-      toast.error("Error: " + err.message);
+      toast.error("Failed to copy checkout link: " + err.message);
     }
     setGeneratingLink(null);
   };
@@ -544,9 +528,9 @@ export default function OrdersPage() {
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Payment Method</label>
                   <select className="form-input" value={newOrderForm.payment_method} onChange={(e) => setNewOrderForm((p) => ({ ...p, payment_method: e.target.value }))}>
-                    <option value="cod">Cash on Delivery</option>
-                    <option value="paymob">Paymob (Card / Wallet)</option>
-                    <option value="instapay">InstaPay / Bank Transfer</option>
+                    <option value="cod">Cash on Delivery (COD)</option>
+                    <option value="instapay">InstaPay</option>
+                    <option value="vodafone_cash">Vodafone Cash / Wallet</option>
                   </select>
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>

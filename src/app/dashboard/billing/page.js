@@ -26,7 +26,20 @@ export default function BillingPage() {
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [addressSaving, setAddressSaving] = useState(false);
   const [invoices, setInvoices] = useState([]);
+  const [instaPayPlan, setInstaPayPlan] = useState(null);
+  const [instaPayRef, setInstaPayRef] = useState("");
+  const [instaPaySender, setInstaPaySender] = useState("");
+  const [instaPayMeta, setInstaPayMeta] = useState({ instapayHandle: null, walletNumber: null, stripeEnabled: false, requests: [] });
   const supabase = createClient();
+
+  useEffect(() => {
+    fetch("/api/billing/instapay-request")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setInstaPayMeta(d);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const fetchAccount = async () => {
@@ -67,29 +80,60 @@ export default function BillingPage() {
       toast.error("Only the workspace owner can manage subscription billing.");
       return;
     }
-    const targetPlanId = billingCycle === "annual" ? `${planId}_annual` : planId;
-    setPurchasingPlan(planId);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("No active session");
-
-      const res = await fetch("/api/payments/create-subscription", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({ plan_id: targetPlanId })
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create payment");
-
-      if (data.url) {
-        window.location.href = data.url;
+    const normalizedPlan = planId === "professional" ? "pro" : planId;
+    if (instaPayMeta.stripeEnabled) {
+      setPurchasingPlan(planId);
+      try {
+        const res = await fetch("/api/billing/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan: normalizedPlan, billing_cycle: billingCycle }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to start checkout");
+        if (data.url) {
+          window.location.href = data.url;
+          return;
+        }
+      } catch (err) {
+        toast.error("Checkout error: " + err.message);
+      } finally {
+        setPurchasingPlan(null);
       }
+      return;
+    }
+    // Open manual InstaPay verification flow
+    setInstaPayPlan(normalizedPlan);
+  };
+
+  const handleSubmitInstaPay = async (e) => {
+    e.preventDefault();
+    if (!instaPayPlan || !instaPayRef.trim()) {
+      toast.error("Please enter your InstaPay transaction reference.");
+      return;
+    }
+    setPurchasingPlan(instaPayPlan);
+    try {
+      const res = await fetch("/api/billing/instapay-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan: instaPayPlan,
+          billing_cycle: billingCycle,
+          transaction_ref: instaPayRef.trim(),
+          sender_handle: instaPaySender.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Submission failed");
+      toast.success(data.message || "Submitted for manual verification!");
+      setInstaPayMeta((prev) => ({ ...prev, requests: [data.request, ...(prev.requests || [])] }));
+      setInstaPayPlan(null);
+      setInstaPayRef("");
+      setInstaPaySender("");
     } catch (err) {
-      toast.error("Billing Error: " + err.message);
+      toast.error(err.message);
+    } finally {
       setPurchasingPlan(null);
     }
   };
@@ -374,22 +418,55 @@ export default function BillingPage() {
               </div>
               <div className="dashboard-panel-body" style={{ padding: "var(--space-xl)" }}>
                 <p style={{ color: "var(--text-secondary)", fontSize: "var(--font-size-sm)", marginBottom: "var(--space-md)" }}>
-                  We securely process payments via Paymob. Supporting local Egyptian payment gateways directly.
+                  Subscriptions are activated via manually verified InstaPay / Mobile Wallet transfers{instaPayMeta.stripeEnabled ? " or Stripe card checkout" : ""}.
                 </p>
                 <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-sm)" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", background: "var(--bg-glass)", padding: "var(--space-md)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
-                    <div style={{ background: "rgba(0, 100, 255, 0.1)", color: "#0064ff", padding: 8, borderRadius: 8 }}><Building2 size={18} /></div>
-                    <span style={{ fontWeight: 500 }}>Paymob (Cards & Wallets)</span>
+                    <div style={{ background: "rgba(99, 102, 241, 0.12)", color: "var(--accent-primary-light)", padding: 8, borderRadius: 8 }}><Zap size={18} /></div>
+                    <div>
+                      <div style={{ fontWeight: 500 }}>InstaPay Transfer</div>
+                      <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{instaPayMeta.instapayHandle || "Verified manually after transfer submission"}</div>
+                    </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", background: "var(--bg-glass)", padding: "var(--space-md)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
-                    <div style={{ background: "rgba(255, 204, 0, 0.1)", color: "#FFC107", padding: 8, borderRadius: 8 }}><Smartphone size={18} /></div>
-                    <span style={{ fontWeight: 500 }}>Fawry</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-md)", background: "var(--bg-glass)", padding: "var(--space-md)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
-                    <div style={{ background: "rgba(156, 39, 176, 0.1)", color: "#9c27b0", padding: 8, borderRadius: 8 }}><Zap size={18} /></div>
-                    <span style={{ fontWeight: 500 }}>Instapay</span>
+                    <div style={{ background: "rgba(16, 185, 129, 0.12)", color: "var(--accent-green)", padding: 8, borderRadius: 8 }}><Smartphone size={18} /></div>
+                    <div>
+                      <div style={{ fontWeight: 500 }}>Vodafone Cash / Mobile Wallet</div>
+                      <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{instaPayMeta.walletNumber || "Available for Egyptian merchants"}</div>
+                    </div>
                   </div>
                 </div>
+
+                {instaPayPlan && (
+                  <form onSubmit={handleSubmitInstaPay} style={{ marginTop: 16, padding: 14, borderRadius: 10, background: "var(--bg-primary)", border: "1px solid var(--border-medium)", display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>
+                      Submit InstaPay Transfer — {instaPayPlan.toUpperCase()} ({billingCycle})
+                    </div>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="InstaPay Transaction Reference *"
+                      value={instaPayRef}
+                      onChange={(e) => setInstaPayRef(e.target.value)}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Your InstaPay handle or phone (optional)"
+                      value={instaPaySender}
+                      onChange={(e) => setInstaPaySender(e.target.value)}
+                    />
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={Boolean(purchasingPlan)}>
+                        {purchasingPlan ? "Submitting..." : "Submit for Verification"}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInstaPayPlan(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
 

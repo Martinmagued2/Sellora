@@ -54,7 +54,7 @@ export async function POST(req, { params }) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const taskId = params.id;
+    const { id: taskId } = await params;
     if (!taskId) {
       return NextResponse.json({ error: "Task ID required" }, { status: 400 });
     }

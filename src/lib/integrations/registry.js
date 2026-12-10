@@ -50,11 +50,19 @@ export const INTEGRATION_PROVIDERS = [
     accountFields: ["shopify_connected", "shopify_shop_domain", "shopify_access_token"],
   },
   {
-    id: "paymob",
-    name: "Paymob Payments",
+    id: "instapay",
+    name: "InstaPay / Mobile Wallet",
     category: "payments",
-    requiredEnv: ["PAYMOB_API_KEY", "PAYMOB_INTEGRATION_ID", "PAYMOB_IFRAME_ID", "PAYMOB_HMAC_SECRET"],
-    webhookPath: "/api/payments/webhook/paymob",
+    requiredEnv: [],
+    webhookPath: null,
+    accountFields: ["instapay_handle", "wallet_number"],
+  },
+  {
+    id: "qstash",
+    name: "Upstash QStash Durable Queue",
+    category: "infrastructure",
+    requiredEnv: ["QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY"],
+    webhookPath: "/api/jobs/webhook-retry",
     accountFields: [],
   },
   {
@@ -150,7 +158,14 @@ export function evaluateIntegrationsHealth(account = {}) {
         status = "degraded";
         diagnostics.push("Incomplete Shopify domain or token");
       }
-    } else if (provider.id === "paymob" || provider.id === "resend") {
+    } else if (provider.id === "instapay") {
+      if (account.instapay_handle || account.wallet_number) {
+        status = "connected";
+      } else {
+        status = "disconnected";
+        diagnostics.push("Set an InstaPay handle or mobile wallet number in Settings to accept prepaid transfers.");
+      }
+    } else if (provider.id === "qstash" || provider.id === "resend") {
       status = missingEnv.length === 0 ? "configured" : "awaiting_env";
     }
 

@@ -267,7 +267,7 @@ export default function SubscriptionsPage() {
                 <label style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, display: "block" }}>Payment Method</label>
                 <select className="form-input" value={newSub.payment_method} onChange={e => setNewSub({ ...newSub, payment_method: e.target.value })}>
                   <option value="cod">Cash on Delivery</option>
-                  <option value="paymob">Paymob (Online)</option>
+                  <option value="instapay">InstaPay / Mobile Wallet</option>
                   <option value="instapay">InstaPay</option>
                   <option value="vodafone_cash">Vodafone Cash</option>
                 </select>

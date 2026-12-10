@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { isWebhookUrlSafe } from "@/lib/webhooks";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 export async function POST(request, { params }) {
   try {
@@ -9,14 +10,16 @@ export async function POST(request, { params }) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const deliveryId = params.id;
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+    const { id: deliveryId } = await params;
 
     // Fetch the delivery record
     const { data: delivery, error: fetchError } = await supabase
       .from("webhook_deliveries")
       .select("*")
       .eq("id", deliveryId)
-      .eq("account_id", user.id)
+      .eq("account_id", acctId)
       .single();
 
     if (fetchError || !delivery) {

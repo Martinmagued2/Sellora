@@ -95,12 +95,19 @@ describe("Integration Provider Registry Health Diagnostics", () => {
     expect(ig.diagnostics.join(" ")).toContain("instagram_page_id");
   });
 
-  it("reports awaiting_env for Paymob and Resend when env vars are missing", () => {
-    delete process.env.PAYMOB_API_KEY;
+  it("reports awaiting_env for QStash and Resend when env vars are missing, and excludes removed Paymob", () => {
+    delete process.env.QSTASH_TOKEN;
     delete process.env.RESEND_API_KEY;
     const health = evaluateIntegrationsHealth({});
-    expect(health.find((h) => h.id === "paymob").status).toBe("awaiting_env");
+    expect(health.find((h) => h.id === "paymob")).toBeUndefined();
+    expect(health.find((h) => h.id === "qstash").status).toBe("awaiting_env");
     expect(health.find((h) => h.id === "resend").status).toBe("awaiting_env");
+    expect(health.find((h) => h.id === "instapay").status).toBe("disconnected");
+  });
+
+  it("marks InstaPay connected when instapay_handle or wallet_number is configured", () => {
+    const health = evaluateIntegrationsHealth({ instapay_handle: "store@instapay" });
+    expect(health.find((h) => h.id === "instapay").status).toBe("connected");
   });
 });
 

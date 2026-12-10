@@ -59,16 +59,25 @@ export default function StatusPipeline({ status, onAdvance, size = "sm", loading
       {STAGES.map((stage, idx) => {
         const isCompleted = idx < currentIdx;
         const isCurrent = idx === currentIdx;
-        const isFuture = idx > currentIdx;
-        const canAdvance = onAdvance && idx > currentIdx && !loading;
+        const canSelect = Boolean(onAdvance && idx !== currentIdx && !loading);
 
         return (
           <div key={stage.key} style={{ display: "flex", alignItems: "center" }}>
             {/* Dot */}
             <button
-              onClick={() => canAdvance && onAdvance(stage.key)}
-              disabled={!canAdvance}
-              title={canAdvance ? `Move to ${stage.label}` : stage.label}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (canSelect) onAdvance(stage.key);
+              }}
+              disabled={!canSelect}
+              title={
+                canSelect
+                  ? idx < currentIdx
+                    ? `Revert to ${stage.label}`
+                    : `Move to ${stage.label}`
+                  : stage.label
+              }
               style={{
                 width: dotSize, height: dotSize,
                 borderRadius: "50%",
@@ -76,23 +85,23 @@ export default function StatusPipeline({ status, onAdvance, size = "sm", loading
                 borderColor: isCompleted || isCurrent ? stage.color : "rgba(255,255,255,0.15)",
                 background: isCompleted ? stage.color : isCurrent ? stage.color + "20" : "transparent",
                 display: "flex", alignItems: "center", justifyContent: "center",
-                cursor: canAdvance ? "pointer" : "default",
+                cursor: canSelect ? "pointer" : "default",
                 transition: "all 0.2s ease",
                 flexShrink: 0,
                 padding: 0,
               }}
               onMouseEnter={(e) => {
-                if (canAdvance) {
+                if (canSelect) {
                   e.currentTarget.style.transform = "scale(1.15)";
                   e.currentTarget.style.background = stage.color;
                   e.currentTarget.style.borderColor = stage.color;
                 }
               }}
               onMouseLeave={(e) => {
-                if (canAdvance) {
+                if (canSelect) {
                   e.currentTarget.style.transform = "scale(1)";
-                  e.currentTarget.style.background = "transparent";
-                  e.currentTarget.style.borderColor = "rgba(255,255,255,0.15)";
+                  e.currentTarget.style.background = isCompleted ? stage.color : "transparent";
+                  e.currentTarget.style.borderColor = isCompleted ? stage.color : "rgba(255,255,255,0.15)";
                 }
               }}
             >

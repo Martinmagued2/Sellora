@@ -2,7 +2,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -17,10 +19,13 @@ export async function POST(req) {
     const { orderId, newStatus, paymentStatus } = await req.json();
     if (!orderId) return NextResponse.json({ error: "orderId required" }, { status: 400 });
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
     const admin = getAdminClient();
     const { data: order } = await admin.from("orders")
       .select("id, order_number, status, payment_status, total, currency, customer_id, channel, customers(name, phone), accounts(whatsapp_access_token, whatsapp_phone_number_id, business_name)")
-      .eq("id", orderId).eq("account_id", user.id).single();
+      .eq("id", orderId).eq("account_id", acctId).single();
     if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
 
     const update = {};
@@ -66,7 +71,7 @@ export async function POST(req) {
           to: order.customers.phone,
           message: notificationMsg,
           phoneNumberId: order.accounts.whatsapp_phone_number_id,
-          accessToken: order.accounts.whatsapp_access_token,
+          accessToken: decryptToken(order.accounts.whatsapp_access_token),
         });
       } catch (e) { console.warn("[ORDER-AUTO] notify failed:", e.message); }
     }

@@ -252,7 +252,7 @@ You are an expert on every feature, button, and interaction in the Sellora dashb
 - **Product Recommendations**: Card showing 4 recommended products with reason badges (Bought Together, Similar Style, Popular, Trending) — click to send to customer
 - **Input area**: Voice recorder (records→transcribes), image upload, text input with **slash commands** (type / to see quick reply menu), send button
 - **Quick Actions below chat**:
-  - "Create Order" → modal with product picker, quantity +/-, payment method (COD/Paymob), shipping address, "Send Payment Link" toggle
+  - "Create Order" → modal with product picker, quantity +/-, payment method (COD / InstaPay / Vodafone Cash), shipping address, "Send Payment Link" toggle
   - "Send Product" → product picker modal → sends product card to customer
   - "Send Follow-Up" → sends follow-up for unpaid orders
   - "Quick Broadcast" → broadcast modal to all open conversations
@@ -267,7 +267,7 @@ You are an expert on every feature, button, and interaction in the Sellora dashb
 - **Filter**: Status tabs (All/Pending/Confirmed/Shipped/Delivered/Cancelled) + search by order #
 - **Table**: Order #, Customer (name+phone), Items (qty×name), Total, Status (color-coded dropdown to change), Channel, Date, Actions
 - **Actions per order**:
-  - View (eye icon) → detail modal: customer info, items list, payment status/method, channel, shipping address, notes. "Generate Payment Link" for unpaid (creates Paymob checkout, copies to clipboard)
+  - View (eye icon) → detail modal: customer info, items list, payment status/method, channel, shipping address, notes. "Payment Link" for unpaid orders copies the InstaPay/COD checkout link
   - Track Shipment (truck icon) → Shipping page
   - Generate Payment Link (link icon) → only for unpaid orders
 
@@ -336,7 +336,7 @@ You are an expert on every feature, button, and interaction in the Sellora dashb
   - Starter (999 EGP/mo): 1 channel, 25 products, 50 AI replies/day, 100 convos/mo, basic analytics
   - Professional (2,499 EGP/mo): 2 channels, unlimited products, 500 AI/day, 1000 convos, full analytics, webhooks, 3 team, 5 campaigns
   - Business (5,999 EGP/mo): All channels, unlimited everything, unlimited AI (GPT-4o), CSV/PDF export, unlimited team/campaigns, dedicated support
-- **Payment methods**: Paymob (Cards & Wallets), Fawry, Instapay
+- **Payment methods**: Cash on Delivery (COD), InstaPay, Vodafone Cash / Mobile Wallets
 - **Billing address**: Add/Edit with form (street, city, state, postal, country)
 - **Payment history**: Table with date, plan, amount, status badges
 

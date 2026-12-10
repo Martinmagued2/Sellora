@@ -953,8 +953,8 @@ export default function AnalyticsPage() {
                         .map(([method, value], i) => {
                           const total = Object.values(salesData?.paymentMethodRevenue).reduce((a, b) => a + b, 0);
                           const pct = total > 0 ? ((value / total) * 100).toFixed(1) : 0;
-                          const methodColors = { cod: "#F8A532", paymob: "#5865F2", vodafone_cash: "#E1306C", instapay: "#3BA55C", card: "#00D2FF" };
-                          const methodLabels = { cod: "Cash on Delivery", paymob: "Paymob", vodafone_cash: "Vodafone Cash", instapay: "InstaPay", card: "Card" };
+                          const methodColors = { cod: "#F8A532", vodafone_cash: "#E1306C", instapay: "#3BA55C", card: "#00D2FF", bank_transfer: "#6366F1" };
+                          const methodLabels = { cod: "Cash on Delivery", vodafone_cash: "Vodafone Cash", instapay: "InstaPay", card: "Card", bank_transfer: "Bank Transfer" };
                           return (
                             <div key={i} style={{ marginBottom: "var(--space-md)" }}>
                               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>

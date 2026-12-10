@@ -1,375 +1,153 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useParams, useSearchParams } from "next/navigation";
-import { CheckCircle, XCircle, Loader2, ShoppingBag, CreditCard, Tag, X, Check } from "lucide-react";
+import { useParams } from "next/navigation";
+import { CheckCircle, XCircle, Loader2, Copy, Check, Smartphone, Banknote } from "lucide-react";
 
 export default function CheckoutPage() {
   const params = useParams();
-  const searchParams = useSearchParams();
-  const orderId = params.orderId;
+  const orderId = params?.orderId;
 
   const [order, setOrder] = useState(null);
+  const [merchant, setMerchant] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState(null);
-  const [paymentStatus, setPaymentStatus] = useState(null);
-
-  // Coupon state
-  const [couponCode, setCouponCode] = useState("");
-  const [couponLoading, setCouponLoading] = useState(false);
-  const [couponResult, setCouponResult] = useState(null); // { valid, discount_amount, coupon }
-  const [couponError, setCouponError] = useState(null);
-  const [appliedCoupon, setAppliedCoupon] = useState(null); // the successfully applied coupon
-  const [discountedTotal, setDiscountedTotal] = useState(null);
+  const [copiedField, setCopiedField] = useState(null);
 
   useEffect(() => {
-    const success = searchParams.get("success");
-
-    if (success === "true") {
-      setPaymentStatus("success");
-      setLoading(false);
-      return;
-    } else if (success === "false") {
-      setPaymentStatus("failure");
-      setLoading(false);
-      return;
-    }
-
-    fetchOrderAndCheckout();
+    if (!orderId) return;
+    let cancelled = false;
+    fetch(`/api/orders/public-checkout?orderId=${encodeURIComponent(orderId)}`)
+      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        if (cancelled) return;
+        if (!ok) {
+          setError(data.error || "Order not found");
+        } else {
+          setOrder(data.order);
+          setMerchant(data.merchant);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load order details.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [orderId]);
 
-  const fetchOrderAndCheckout = async (couponToApply = null) => {
-    try {
-      const orderRes = await fetch(`/api/paymob/order-status?orderId=${orderId}`);
-      const orderData = await orderRes.json();
-
-      if (!orderRes.ok) {
-        setError(orderData.error || "Order not found");
-        setLoading(false);
-        return;
-      }
-
-      setOrder(orderData.order);
-
-      if (orderData.order.payment_status === "paid") {
-        setPaymentStatus("success");
-        setLoading(false);
-        return;
-      }
-
-      // If there's already a coupon applied to this order, show it
-      if (orderData.order.coupon_code) {
-        setAppliedCoupon({
-          code: orderData.order.coupon_code,
-          discount_amount: orderData.order.discount_amount || 0,
-        });
-        setDiscountedTotal(orderData.order.total);
-      }
-
-      // Create Paymob checkout session
-      setRedirecting(true);
-      const checkoutRes = await fetch("/api/paymob/order-checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId,
-          coupon_code: couponToApply?.code || null,
-          discount_amount: couponToApply?.discount_amount || null,
-        }),
-      });
-
-      const checkoutData = await checkoutRes.json();
-
-      if (!checkoutRes.ok) {
-        setError(checkoutData.error || "Failed to create checkout");
-        setLoading(false);
-        setRedirecting(false);
-        return;
-      }
-
-      // If we applied a coupon, update the total display
-      if (couponToApply && checkoutData.adjusted_total !== undefined) {
-        setDiscountedTotal(checkoutData.adjusted_total);
-      }
-
-      // Redirect to Paymob iframe
-      if (checkoutData.checkoutUrl) {
-        window.location.href = checkoutData.checkoutUrl;
-      }
-    } catch (err) {
-      setError("Something went wrong. Please try again.");
-      setLoading(false);
-      setRedirecting(false);
-    }
+  const copyText = (key, value) => {
+    navigator.clipboard.writeText(value);
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(null), 2000);
   };
 
-  // ─── Coupon validation ───
-  const handleApplyCoupon = async () => {
-    if (!couponCode.trim()) return;
-
-    setCouponLoading(true);
-    setCouponError(null);
-    setCouponResult(null);
-
-    try {
-      const res = await fetch("/api/coupons/validate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: couponCode,
-          order_total: order?.total,
-          account_id: order?.account_id,
-          items: order?.items,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (data.valid) {
-        setCouponResult(data);
-
-        // Now redeem the coupon
-        const redeemRes = await fetch("/api/coupons/redeem", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            code: couponCode,
-            order_id: orderId,
-            order_total: order?.total,
-            account_id: order?.account_id,
-          }),
-        });
-
-        const redeemData = await redeemRes.json();
-
-        if (redeemData.redeemed) {
-          setAppliedCoupon({
-            code: couponCode.trim().toUpperCase(),
-            discount_amount: redeemData.discount_amount,
-            type: redeemData.coupon.type,
-            value: redeemData.coupon.value,
-          });
-
-          // Calculate discounted total
-          const originalTotal = parseFloat(order?.total || 0);
-          const discount = parseFloat(redeemData.discount_amount || 0);
-          setDiscountedTotal(Math.max(0, originalTotal - discount));
-
-          // Update order state locally
-          setOrder(prev => ({
-            ...prev,
-            discount_amount: discount,
-            coupon_code: couponCode.trim().toUpperCase(),
-          }));
-        } else {
-          setCouponError(redeemData.error || "Failed to redeem coupon");
-        }
-      } else {
-        setCouponError(data.error || "Invalid coupon");
-      }
-    } catch (err) {
-      setCouponError("Failed to validate coupon");
-    }
-
-    setCouponLoading(false);
-  };
-
-  const handleRemoveCoupon = () => {
-    setAppliedCoupon(null);
-    setCouponResult(null);
-    setCouponCode("");
-    setDiscountedTotal(null);
-    setCouponError(null);
-  };
-
-  // ─── Success state ───
-  if (paymentStatus === "success") {
+  if (loading) {
     return (
-      <div style={{
-        minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
-        background: "linear-gradient(135deg, #0f0c29, #302b63, #24243e)", fontFamily: "system-ui, -apple-system, sans-serif",
-      }}>
-        <div style={{
-          background: "rgba(255,255,255,0.05)", backdropFilter: "blur(20px)", borderRadius: 24,
-          padding: "48px 40px", textAlign: "center", maxWidth: 420, width: "90%",
-          border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 25px 50px rgba(0,0,0,0.3)",
-        }}>
-          <CheckCircle size={64} style={{ color: "#3ba55d", marginBottom: 16 }} />
-          <h1 style={{ color: "white", fontSize: 24, fontWeight: 700, marginBottom: 8 }}>Payment Successful!</h1>
-          <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 14, lineHeight: 1.6 }}>
-            Your payment has been processed successfully. You will receive a confirmation message shortly.
-          </p>
-          {order && (
-            <div style={{ marginTop: 20, padding: 16, background: "rgba(255,255,255,0.05)", borderRadius: 12 }}>
-              <div style={{ color: "rgba(255,255,255,0.4)", fontSize: 11, textTransform: "uppercase" }}>Order</div>
-              <div style={{ color: "white", fontWeight: 700, fontSize: 16 }}>{order.order_number}</div>
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-primary)", color: "var(--text-primary)" }}>
+        <Loader2 size={28} className="spin" style={{ color: "var(--accent-primary)" }} />
+      </div>
+    );
+  }
+
+  if (error || !order) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-primary)", color: "var(--text-primary)", padding: 20 }}>
+        <div style={{ maxWidth: 420, width: "100%", background: "var(--bg-secondary)", border: "1px solid var(--border-subtle)", borderRadius: 12, padding: 28, textAlign: "center" }}>
+          <XCircle size={36} style={{ color: "var(--accent-red)", margin: "0 auto 12px" }} />
+          <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 6 }}>Order unavailable</h2>
+          <p style={{ fontSize: 13.5, color: "var(--text-tertiary)", margin: 0 }}>{error || "Order not found."}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const isPaid = order.payment_status === "paid";
+
+  return (
+    <div style={{ minHeight: "100vh", background: "var(--bg-primary)", color: "var(--text-primary)", padding: "40px 16px" }}>
+      <div style={{ maxWidth: 480, margin: "0 auto", background: "var(--bg-secondary)", border: "1px solid var(--border-subtle)", borderRadius: 12, overflow: "hidden" }}>
+        <div style={{ padding: "20px 24px", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{merchant?.business_name}</div>
+            <h1 style={{ fontSize: 18, fontWeight: 600, margin: "2px 0 0" }}>Order {order.order_number}</h1>
+          </div>
+          <span style={{
+            padding: "4px 10px",
+            borderRadius: 6,
+            fontSize: 12,
+            fontWeight: 600,
+            background: isPaid ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.12)",
+            color: isPaid ? "var(--accent-green)" : "var(--accent-orange)",
+          }}>
+            {isPaid ? "Paid" : order.payment_status === "pending_verification" ? "Verifying Receipt" : "Awaiting Payment"}
+          </span>
+        </div>
+
+        <div style={{ padding: "20px 24px" }}>
+          <div style={{ marginBottom: 18 }}>
+            {(order.items || []).map((item, idx) => (
+              <div key={idx} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border-subtle)", fontSize: 13.5 }}>
+                <span>{(item.quantity || item.qty || 1)}x {item.name}</span>
+                <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 500 }}>
+                  {(Number(item.price || 0) * (item.quantity || item.qty || 1)).toLocaleString()} {order.currency}
+                </span>
+              </div>
+            ))}
+            <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 12, fontSize: 16, fontWeight: 600 }}>
+              <span>Total</span>
+              <span style={{ fontVariantNumeric: "tabular-nums" }}>{Number(order.total || 0).toLocaleString()} {order.currency}</span>
+            </div>
+          </div>
+
+          {isPaid ? (
+            <div style={{ padding: 16, borderRadius: 10, background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.25)", display: "flex", alignItems: "center", gap: 10 }}>
+              <CheckCircle size={20} style={{ color: "var(--accent-green)", flexShrink: 0 }} />
+              <div style={{ fontSize: 13 }}>Payment confirmed! Your order is being prepared.</div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {merchant?.instapay_handle && (
+                <div style={{ padding: 14, borderRadius: 10, background: "var(--bg-primary)", border: "1px solid var(--border-subtle)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                    <Smartphone size={14} style={{ color: "var(--accent-primary-light)" }} /> Pay via InstaPay
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <code style={{ fontSize: 13, color: "var(--text-primary)" }}>{merchant.instapay_handle}</code>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyText("instapay", merchant.instapay_handle)}>
+                      {copiedField === "instapay" ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+                    </button>
+                  </div>
+                  <p style={{ fontSize: 12, color: "var(--text-tertiary)", margin: "8px 0 0" }}>
+                    After transferring {Number(order.total || 0).toLocaleString()} {order.currency}, reply in chat with your transfer screenshot so the merchant can verify it.
+                  </p>
+                </div>
+              )}
+
+              {merchant?.wallet_number && (
+                <div style={{ padding: 14, borderRadius: 10, background: "var(--bg-primary)", border: "1px solid var(--border-subtle)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                    <Smartphone size={14} style={{ color: "var(--accent-green)" }} /> Pay via Mobile Wallet ({merchant.wallet_provider || "Vodafone Cash"})
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <code style={{ fontSize: 13, color: "var(--text-primary)" }}>{merchant.wallet_number}</code>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyText("wallet", merchant.wallet_number)}>
+                      {copiedField === "wallet" ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ padding: 14, borderRadius: 10, background: "var(--bg-primary)", border: "1px solid var(--border-subtle)", display: "flex", alignItems: "flex-start", gap: 10 }}>
+                <Banknote size={16} style={{ color: "var(--text-tertiary)", marginTop: 2, flexShrink: 0 }} />
+                <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                  <strong>Cash on Delivery (COD):</strong> Pay in cash when your order arrives. Confirm your address in chat to finalize dispatch.
+                </div>
+              </div>
             </div>
           )}
         </div>
-      </div>
-    );
-  }
-
-  // ─── Failure state ───
-  if (paymentStatus === "failure") {
-    return (
-      <div style={{
-        minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
-        background: "linear-gradient(135deg, #0f0c29, #302b63, #24243e)", fontFamily: "system-ui, -apple-system, sans-serif",
-      }}>
-        <div style={{
-          background: "rgba(255,255,255,0.05)", backdropFilter: "blur(20px)", borderRadius: 24,
-          padding: "48px 40px", textAlign: "center", maxWidth: 420, width: "90%",
-          border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 25px 50px rgba(0,0,0,0.3)",
-        }}>
-          <XCircle size={64} style={{ color: "#ed4245", marginBottom: 16 }} />
-          <h1 style={{ color: "white", fontSize: 24, fontWeight: 700, marginBottom: 8 }}>Payment Failed</h1>
-          <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 14, lineHeight: 1.6 }}>
-            Your payment could not be processed. Please try again or contact the store for assistance.
-          </p>
-          <button
-            onClick={() => { setPaymentStatus(null); setLoading(true); fetchOrderAndCheckout(); }}
-            style={{
-              marginTop: 24, padding: "12px 32px", borderRadius: 12, border: "none",
-              background: "linear-gradient(135deg, #5865F2, #00D2FF)", color: "white",
-              fontWeight: 700, fontSize: 14, cursor: "pointer",
-            }}
-          >
-            Try Again
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ─── Loading/checkout state ───
-  const displayTotal = discountedTotal !== null ? discountedTotal : order?.total;
-
-  return (
-    <div style={{
-      minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center",
-      background: "linear-gradient(135deg, #0f0c29, #302b63, #24243e)", fontFamily: "system-ui, -apple-system, sans-serif",
-    }}>
-      <div style={{
-        background: "rgba(255,255,255,0.05)", backdropFilter: "blur(20px)", borderRadius: 24,
-        padding: "48px 40px", textAlign: "center", maxWidth: 480, width: "90%",
-        border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 25px 50px rgba(0,0,0,0.3)",
-      }}>
-        {error ? (
-          <>
-            <XCircle size={64} style={{ color: "#ed4245", marginBottom: 16 }} />
-            <h1 style={{ color: "white", fontSize: 20, fontWeight: 700, marginBottom: 8 }}>Error</h1>
-            <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 14 }}>{error}</p>
-          </>
-        ) : (
-          <>
-            <Loader2 size={48} style={{ color: "#5865F2", marginBottom: 16, animation: "spin 1s linear infinite" }} />
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-            <h1 style={{ color: "white", fontSize: 20, fontWeight: 700, marginBottom: 8 }}>
-              {redirecting ? "Redirecting to payment..." : "Preparing your checkout..."}
-            </h1>
-            <p style={{ color: "rgba(255,255,255,0.5)", fontSize: 13 }}>
-              {redirecting ? "You will be redirected to Paymob to complete your payment securely." : "Please wait while we prepare your order."}
-            </p>
-
-            {order && (
-              <div style={{ marginTop: 20, padding: 16, background: "rgba(255,255,255,0.05)", borderRadius: 12, textAlign: "left" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                  <ShoppingBag size={16} style={{ color: "#5865F2" }} />
-                  <span style={{ color: "white", fontWeight: 600, fontSize: 14 }}>{order.order_number}</span>
-                </div>
-                {(order.items || []).map((item, i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 12, color: "rgba(255,255,255,0.5)" }}>
-                    <span>{item.qty}x {item.name}</span>
-                    <span>{item.price * item.qty} EGP</span>
-                  </div>
-                ))}
-
-                {/* Coupon code input */}
-                {!redirecting && (
-                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
-                    {appliedCoupon ? (
-                      <div style={{
-                        display: "flex", alignItems: "center", justifyContent: "space-between",
-                        padding: "8px 12px", background: "rgba(59,165,92,0.1)", borderRadius: 8,
-                        border: "1px solid rgba(59,165,92,0.3)",
-                      }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <Tag size={14} style={{ color: "#3ba55d" }} />
-                          <span style={{ fontFamily: "monospace", fontWeight: 700, color: "white", fontSize: 13 }}>{appliedCoupon.code}</span>
-                          <span style={{ color: "#3ba55d", fontSize: 12, fontWeight: 600 }}>
-                            -{appliedCoupon.discount_amount.toFixed(2)} EGP
-                          </span>
-                        </div>
-                        <button
-                          onClick={handleRemoveCoupon}
-                          style={{ background: "none", border: "none", cursor: "pointer", color: "rgba(255,255,255,0.4)", padding: 2 }}
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <input
-                          type="text"
-                          value={couponCode}
-                          onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setCouponError(null); }}
-                          placeholder="Coupon code"
-                          style={{
-                            flex: 1, padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.15)",
-                            background: "rgba(255,255,255,0.05)", color: "white", fontSize: 13,
-                            fontFamily: "monospace", letterSpacing: "0.05em", outline: "none",
-                          }}
-                          onKeyDown={(e) => { if (e.key === "Enter") handleApplyCoupon(); }}
-                        />
-                        <button
-                          onClick={handleApplyCoupon}
-                          disabled={couponLoading || !couponCode.trim()}
-                          style={{
-                            padding: "8px 16px", borderRadius: 8, border: "none",
-                            background: couponLoading || !couponCode.trim() ? "rgba(255,255,255,0.1)" : "linear-gradient(135deg, #5865F2, #00D2FF)",
-                            color: "white", fontWeight: 600, fontSize: 12, cursor: couponLoading ? "wait" : "pointer",
-                            opacity: couponLoading || !couponCode.trim() ? 0.5 : 1,
-                          }}
-                        >
-                          {couponLoading ? <Loader2 size={14} className="spin" /> : "Apply"}
-                        </button>
-                      </div>
-                    )}
-                    {couponError && (
-                      <div style={{ marginTop: 6, fontSize: 12, color: "#ed4245", display: "flex", alignItems: "center", gap: 4 }}>
-                        <XCircle size={12} /> {couponError}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Totals */}
-                <div style={{ marginTop: 12, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,0.1)" }}>
-                  {appliedCoupon && (
-                    <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 13 }}>
-                      <span style={{ color: "rgba(255,255,255,0.5)" }}>Subtotal</span>
-                      <span style={{ color: "rgba(255,255,255,0.5)", textDecoration: "line-through" }}>{order.total} EGP</span>
-                    </div>
-                  )}
-                  {appliedCoupon && (
-                    <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 13 }}>
-                      <span style={{ color: "#3ba55d", display: "flex", alignItems: "center", gap: 4 }}>
-                        <Tag size={12} /> Discount
-                      </span>
-                      <span style={{ color: "#3ba55d", fontWeight: 600 }}>-{appliedCoupon.discount_amount.toFixed(2)} EGP</span>
-                    </div>
-                  )}
-                  <div style={{ display: "flex", justifyContent: "space-between", paddingTop: appliedCoupon ? 8 : 0 }}>
-                    <span style={{ color: "white", fontWeight: 700, fontSize: 14 }}>Total</span>
-                    <span style={{ color: "#3ba55d", fontWeight: 800, fontSize: 16 }}>{displayTotal} EGP</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        )}
       </div>
     </div>
   );

@@ -752,41 +752,18 @@ export const createSalesTools = (accountId, customerId) => {
           result.message += `\n🎟️ Coupon ${coupon_code.trim().toUpperCase()} applied! ${discountAmount.toFixed(2)} ${currency} discount.`;
         }
 
-        // ─── Fix #3: Auto-generate Paymob payment link for digital payments ───
-        const digitalMethods = ["instapay", "paymob", "vodafone_cash", "card", "online"];
-        if (digitalMethods.includes(finalPaymentMethod) && process.env.PAYMOB_API_KEY) {
-          try {
-            const { createCheckout } = await import("@/lib/paymob");
-            const checkout = await createCheckout({
-              amountCents: Math.round(total * 100),
-              merchantOrderId: `ord_${order.order_number}_${Date.now()}`,
-              items: dbItems.map(i => ({
-                name: i.name,
-                amount_cents: Math.round(i.price * 100),
-                quantity: i.qty,
-              })),
-              billingData: {
-                firstName: customer_name || "Customer",
-                lastName: "Store",
-                email: customer_email || "customer@sellora.com",
-                phoneNumber: customer_phone || "0000000000",
-              },
-            });
-            if (checkout?.checkoutUrl) {
-              result.payment_link = checkout.checkoutUrl;
-              result.message += `\n🔗 Pay here: ${checkout.checkoutUrl}`;
-              // Save payment link to order
-              await getSupabase().from("orders").update({
-                payment_link: checkout.checkoutUrl,
-                paymob_order_id: checkout.paymobOrderId,
-              }).eq("order_number", order.order_number);
-            }
-          } catch (payErr) {
-            console.warn("[create_order] Paymob link generation failed:", payErr.message);
-            result.message += `\n⚠️ Payment link will be sent shortly. Please complete your payment via ${finalPaymentMethod}.`;
-          }
+        // ─── Attach Sellora InstaPay / Wallet / COD checkout link for digital payments ───
+        const digitalMethods = ["instapay", "vodafone_cash", "bank_transfer", "online"];
+        if (digitalMethods.includes(finalPaymentMethod) && order?.id) {
+          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com").replace(/\/$/, "");
+          const checkoutUrl = `${appUrl}/checkout/${order.id}`;
+          result.payment_link = checkoutUrl;
+          result.message += `\n🔗 Payment instructions (${finalPaymentMethod.replace("_", " ")}): ${checkoutUrl}\nAfter transferring, reply here with your transfer screenshot for merchant verification.`;
+          await getSupabase().from("orders").update({
+            payment_link: checkoutUrl,
+          }).eq("id", order.id);
         } else if (finalPaymentMethod === "cod") {
-          result.message += `\n💵 Payment: Cash on Delivery\n🚚 We'll ship within 24-48 hours.`;
+          result.message += `\n💵 Payment: Cash on Delivery\nWe'll confirm your order shortly.`;
         }
 
         // ─── Fix #5: Post-order follow-up ───

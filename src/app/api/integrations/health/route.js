@@ -30,20 +30,41 @@ export async function GET() {
     const { effectiveAccountId } = await resolveEffectiveAccount(user);
     const acctId = effectiveAccountId || user.id;
 
-    const { data: account } = await getAdmin()
-      .from("accounts")
-      .select(`
-        whatsapp_connected, whatsapp_phone_number_id, whatsapp_access_token,
-        instagram_connected, instagram_page_id, instagram_access_token,
-        facebook_connected, facebook_page_id, facebook_access_token,
-        telegram_connected, telegram_bot_token,
-        shopify_connected, shopify_shop_domain, shopify_access_token
-      `)
-      .eq("id", acctId)
-      .maybeSingle();
+    const db = getAdmin();
+    const [{ data: account }, { count: failedCount }, { count: dlqCount }] = await Promise.all([
+      db
+        .from("accounts")
+        .select(`
+          whatsapp_connected, whatsapp_phone_number_id, whatsapp_access_token,
+          instagram_connected, instagram_page_id, instagram_access_token,
+          facebook_connected, facebook_page_id, facebook_access_token,
+          telegram_connected, telegram_bot_token,
+          shopify_connected, shopify_shop_domain, shopify_access_token,
+          instapay_handle, wallet_number
+        `)
+        .eq("id", acctId)
+        .maybeSingle(),
+      db
+        .from("webhook_events")
+        .select("id", { count: "exact", head: true })
+        .eq("account_id", acctId)
+        .eq("status", "failed"),
+      db
+        .from("webhook_events")
+        .select("id", { count: "exact", head: true })
+        .eq("account_id", acctId)
+        .eq("status", "dead_letter"),
+    ]);
 
     const integrations = evaluateIntegrationsHealth(account || {});
-    return NextResponse.json({ success: true, integrations });
+    return NextResponse.json({
+      success: true,
+      integrations,
+      recovery: {
+        failedEvents: failedCount || 0,
+        deadLetterEvents: dlqCount || 0,
+      },
+    });
   } catch (err) {
     console.error("[INTEGRATIONS-HEALTH] Error:", err.message);
     return NextResponse.json({ error: "Failed to check integration health" }, { status: 500 });

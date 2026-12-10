@@ -39,7 +39,7 @@ export async function GET(req, { params }) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const cartId = params.id;
+    const { id: cartId } = await params;
     if (!cartId) {
       return NextResponse.json({ error: "Cart ID is required" }, { status: 400 });
     }
