@@ -6,6 +6,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import crypto from "crypto";
 import { canAccessAccount } from "@/lib/team-auth";
+import { decryptToken } from "@/lib/token-encryption";
 
 const META_API_URL = "https://graph.facebook.com/v25.0";
 
@@ -366,7 +367,8 @@ export async function POST(request) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
 
-    const accessToken = account[tokenColumn];
+    const rawAccessToken = account[tokenColumn];
+    const accessToken = rawAccessToken ? decryptToken(rawAccessToken) : null;
     const pageId = account[pageIdColumn];
 
     if (!accessToken || !pageId) {

@@ -200,14 +200,49 @@ function SettingsContent() {
             ],
           },
           no_instagram_account: {
-            message: 'No Instagram Business Account linked to your Facebook Page.',
+            message: 'No Instagram Professional Account was authorized.',
+            debugUrl: '/api/debug/last-meta-oauth',
             details: [
-              'To receive Instagram DMs in Sellora:',
-              '1. Open the Instagram app → Settings → Account type and tools → Switch to Business/Creator account.',
-              '2. Open your Facebook Page → Settings → Linked Accounts → Instagram → connect your IG account.',
-              '3. Click "Connect with Meta" again.',
+              'To connect Instagram DMs in Sellora:',
+              '1. Ensure your Instagram account is a Professional (Business or Creator) account.',
+              '2. In the Instagram mobile app, enable Settings → Messages and story replies → Message controls → Connected tools → Allow access to messages.',
+              '3. Click "Connect with Meta" again and make sure to select your Instagram account during the login prompt.',
             ],
           },
+          no_assigned_instagram_accounts: {
+            message: 'No assigned Instagram Professional Account was returned by Meta.',
+            debugUrl: '/api/debug/last-meta-oauth',
+            details: [
+              'Meta returned an empty list from /me/assigned_instagram_accounts.',
+              '1. Confirm your Instagram account is a Professional account assigned to your Meta Business Portfolio.',
+              '2. During the Meta login dialog, make sure you explicitly select the Instagram account asset.',
+              '3. Check detailed diagnostics to see granted scopes, business_management status, and client_business_id.',
+            ],
+          },
+          unexpected_token_type: {
+            message: 'Meta returned an unexpected token type instead of a System User Access Token (SUAT).',
+            debugUrl: '/api/debug/last-meta-oauth',
+            details: [
+              'Verify your Meta Login Configuration is set to issue a System-user access token with Never expiration.',
+            ],
+          },
+          unexpected_expiring_token: {
+            message: 'Meta returned an expiring token instead of a Never-expiring System User Access Token.',
+            debugUrl: '/api/debug/last-meta-oauth',
+          },
+          token_inspection_failed: {
+            message: 'Could not verify the Meta access token with /debug_token. Please try again.',
+            debugUrl: '/api/debug/last-meta-oauth',
+          },
+          instagram_permissions_missing: {
+            message: 'Required Instagram permissions (instagram_basic, instagram_manage_messages) were not granted.',
+            details: [
+              'Click "Connect with Meta" again and approve both Instagram basic profile and messaging permissions.',
+            ],
+          },
+          expired_state: { message: 'Your Instagram login session expired. Please click Connect again.' },
+          invalid_state_signature: { message: 'OAuth security verification failed. Please try connecting again.' },
+          state_nonce_mismatch: { message: 'OAuth session mismatch. Please try connecting again from this browser tab.' },
           token_exchange_failed: { message: 'Failed to exchange authorization code. Please try again.' },
           server_config: { message: 'Server is not configured for Meta integration. Contact Sellora support.' },
           invalid_state: { message: 'Invalid OAuth state. Please try connecting again.' },

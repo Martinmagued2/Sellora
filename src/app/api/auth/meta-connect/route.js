@@ -1,27 +1,28 @@
 /**
- * Meta OAuth Connection — initiates the Facebook Login flow
+ * Meta OAuth Connection — initiates platform-specific Meta OAuth flows
  * GET /api/auth/meta-connect?platform=facebook|instagram
  *
- * Redirects the user to Meta's OAuth page where they:
- * 1. Log into Facebook
- * 2. Select their Facebook Pages
- * 3. Grant permissions (pages_messaging, pages_show_list, instagram_manage_messages)
- * 4. Meta redirects back to /api/auth/meta-callback
+ * - platform=instagram:
+ *     Uses Meta's Instagram API with Unified Login (Facebook Login for Business)
+ *     with `config_id`, signed CSRF `state` token + HttpOnly nonce cookie, and
+ *     the registered redirect URI (`https://www.sellorachat.com/api/auth/meta-callback`).
+ *     Requests ONLY the permissions configured in the Unified Login config
+ *     (`instagram_basic`, `instagram_manage_messages`) without requiring a Facebook Page.
  *
- * IMPORTANT: the state parameter MUST be in the format "{platform}_{accountId}"
- * because /api/auth/meta-callback parses it with state.split("_"):
- *   const [platform, ...accountIdParts] = state.split("_");
- *   const accountId = accountIdParts.join("_");
- * The previous base64-JSON state format was incompatible and caused every
- * Instagram connect to fail with error=invalid_state (Facebook still worked
- * only because the ChannelsTab builds its own client-side OAuth URL).
- *
- * SECURITY: the accountId is taken from the authenticated Supabase session
- * (never trusted from a query param), and the callback re-verifies ownership,
- * so the state cannot be forged to connect a Page to someone else's account.
+ * - platform=facebook:
+ *     Preserves the existing Facebook Messenger OAuth flow untouched so Messenger
+ *     remains completely isolated and unaffected.
  */
 
 import { NextResponse } from "next/server";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
+import {
+  INSTAGRAM_STATE_COOKIE,
+  INSTAGRAM_STATE_TTL_MS,
+  getInstagramUnifiedConfig,
+  createInstagramOAuthState,
+  buildInstagramUnifiedLoginUrl,
+} from "@/lib/instagram/unified-login";
 
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
@@ -31,16 +32,11 @@ export async function GET(req) {
     return NextResponse.json({ error: "Invalid platform" }, { status: 400 });
   }
 
-  const appId = process.env.NEXT_PUBLIC_META_APP_ID || process.env.META_APP_ID;
-  if (!appId) {
-    return NextResponse.json({ error: "META_APP_ID not configured" }, { status: 500 });
-  }
-
-  // Resolve the authenticated user's accountId from the session
+  // Resolve the authenticated user from the Supabase session
   const { createServerClient } = await import("@supabase/ssr");
   const { cookies: getCookies } = await import("next/headers");
 
-  let accountId = null;
+  let user = null;
   try {
     const cookieStore = await getCookies();
     const supabaseAuth = createServerClient(
@@ -48,19 +44,73 @@ export async function GET(req) {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       { cookies: { getAll() { return cookieStore.getAll(); } } }
     );
-    const { data: { user }, error: authErr } = await supabaseAuth.auth.getUser();
-    if (!authErr && user) {
-      accountId = user.id;
+    const { data: { user: authUser }, error: authErr } = await supabaseAuth.auth.getUser();
+    if (!authErr && authUser) {
+      user = authUser;
     }
   } catch (e) {
     console.warn("[META-CONNECT] Could not verify user session:", e.message);
   }
 
-  if (!accountId) {
-    // Unauthenticated — redirect to login (the callback also rejects this)
+  if (!user) {
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("redirect", `/api/auth/meta-connect?platform=${platform}`);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Resolve workspace accountId (supports both account owners and accepted team members)
+  let accountId = user.id;
+  try {
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    if (effectiveAccountId) accountId = effectiveAccountId;
+  } catch {
+    accountId = user.id;
+  }
+
+  // ─── Instagram Unified Login Flow (config_id) ───
+  if (platform === "instagram") {
+    const { appId, configId, redirectUri } = getInstagramUnifiedConfig();
+
+    if (!appId) {
+      return NextResponse.json({ error: "META_APP_ID not configured" }, { status: 500 });
+    }
+    if (!configId) {
+      return NextResponse.json(
+        { error: "META_INSTAGRAM_CONFIG_ID not configured" },
+        { status: 500 }
+      );
+    }
+
+    let stateObj;
+    try {
+      stateObj = createInstagramOAuthState({ accountId, userId: user.id });
+    } catch (err) {
+      console.error("[META-CONNECT] Failed to create Instagram OAuth state:", err.message);
+      return NextResponse.json({ error: "OAuth state configuration error" }, { status: 500 });
+    }
+
+    const authUrl = buildInstagramUnifiedLoginUrl({
+      appId,
+      configId,
+      redirectUri,
+      state: stateObj.state,
+    });
+
+    const response = NextResponse.redirect(authUrl);
+    response.cookies.set(INSTAGRAM_STATE_COOKIE, stateObj.nonce, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/api/auth/meta-callback",
+      maxAge: Math.floor(INSTAGRAM_STATE_TTL_MS / 1000),
+    });
+    return response;
+  }
+
+  // ─── Facebook Messenger Flow (Preserved Unchanged) ───
+  const appId = process.env.NEXT_PUBLIC_META_APP_ID || process.env.META_APP_ID;
+  if (!appId) {
+    return NextResponse.json({ error: "META_APP_ID not configured" }, { status: 500 });
   }
 
   const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com"}/api/auth/meta-callback`;
@@ -75,8 +125,7 @@ export async function GET(req) {
     "business_management",
   ].join(",");
 
-  // State format the callback parser expects: "{platform}_{accountId}"
-  // (Supabase UUIDs contain no underscores, so split("_") works cleanly.)
+  // State format the Messenger callback parser expects: "facebook_{accountId}"
   const state = `${platform}_${accountId}`;
 
   const authUrl = `https://www.facebook.com/v25.0/dialog/oauth?` +

@@ -96,17 +96,22 @@ export async function POST(request) {
       if (existingAccounts && existingAccounts.length > 0) {
         console.warn(`[META-CONNECT] Page ${pageId} is already connected to ${existingAccounts.length} other account(s). Clearing them.`);
         for (const existingAcct of existingAccounts) {
-          console.log(`[META-CONNECT] Clearing Meta connection from: ${existingAcct.email} (${existingAcct.business_name})`);
+          console.log(`[META-CONNECT] Clearing ${platform} connection from: ${existingAcct.email} (${existingAcct.business_name})`);
+          const clearFields =
+            platform === "instagram"
+              ? {
+                  instagram_page_id: null,
+                  instagram_access_token: null,
+                  instagram_connected: false,
+                }
+              : {
+                  facebook_page_id: null,
+                  facebook_access_token: null,
+                  facebook_connected: false,
+                };
           await supabase
             .from("accounts")
-            .update({
-              facebook_page_id: null,
-              facebook_access_token: null,
-              facebook_connected: false,
-              instagram_page_id: null,
-              instagram_access_token: null,
-              instagram_connected: false,
-            })
+            .update(clearFields)
             .eq("id", existingAcct.id);
         }
       }
@@ -118,41 +123,59 @@ export async function POST(request) {
     const updates = {};
 
     if (platform === "instagram") {
-      // Resolve the Instagram Business Account ID
+      // Support BOTH:
+      // 1. Direct Instagram Professional Account ID (Unified Login, e.g. 17841433154794588)
+      // 2. Legacy Facebook Page ID with a linked instagram_business_account
       let igAccount = null;
       try {
-        const igResponse = await fetch(
-          `${META_API_URL}/${pageId}?fields=instagram_business_account{id,username}&access_token=${accessToken}`,
-          { method: "GET" }
+        const directIgRes = await fetch(
+          `${META_API_URL}/${encodeURIComponent(pageId)}?fields=id,username,name`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${accessToken}` },
+          }
         );
-        const igData = await igResponse.json();
-        if (igData.instagram_business_account) {
-          igAccount = igData.instagram_business_account;
-          console.log(`[META-CONNECT] Found Instagram account: @${igAccount.username} (${igAccount.id}) for page ${pageId}`);
+        const directIgData = await directIgRes.json();
+        if (directIgRes.ok && directIgData?.id && directIgData?.username) {
+          igAccount = directIgData;
         }
       } catch (e) {
-        console.warn("[META-CONNECT] Could not resolve Instagram Business Account:", e.message);
+        console.warn("[META-CONNECT] Direct IG account lookup skipped:", e.message);
+      }
+
+      if (!igAccount?.id) {
+        try {
+          const igResponse = await fetch(
+            `${META_API_URL}/${encodeURIComponent(pageId)}?fields=instagram_business_account{id,username}`,
+            {
+              method: "GET",
+              headers: { Authorization: `Bearer ${accessToken}` },
+            }
+          );
+          const igData = await igResponse.json();
+          if (igData.instagram_business_account?.id) {
+            igAccount = igData.instagram_business_account;
+          }
+        } catch (e) {
+          console.warn("[META-CONNECT] Could not resolve Instagram Business Account:", e.message);
+        }
       }
 
       if (!igAccount?.id) {
         return NextResponse.json({
-          error: "No Instagram Professional / Business account found linked to this Facebook Page. Please link your Instagram account to this Page in Meta Business Suite first."
+          error: "Could not resolve an Instagram Professional account from the provided ID and token. Enter your Instagram Account ID or a Facebook Page ID linked to an Instagram Professional account."
         }, { status: 400 });
       }
 
-      // Also subscribe the page to webhooks with this token
-      try {
-        await fetch(
-          `${META_API_URL}/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_deliveries,message_reads&access_token=${accessToken}`,
-          { method: "POST" }
-        );
-      } catch (subErr) {
-        console.warn("[META-CONNECT] Webhook subscription attempt failed:", subErr.message);
-      }
-
-      updates.instagram_page_id = igAccount.id;
+      // Note: `/{igAccountId}/subscribed_apps` is read-only on graph.facebook.com.
+      // App-level webhook fields and the account-level Webhook Subscription toggle
+      // are managed in the Meta App Dashboard.
+      updates.instagram_page_id = String(igAccount.id);
       updates.instagram_access_token = encryptToken(accessToken);
       updates.instagram_connected = true;
+      if (igAccount.username) {
+        updates.instagram_handle = `@${String(igAccount.username).replace(/^@/, "")}`;
+      }
     } else if (platform === "facebook") {
       updates.facebook_page_id = pageId;
       updates.facebook_access_token = encryptToken(accessToken);

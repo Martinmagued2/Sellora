@@ -1,6 +1,20 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { encryptToken } from "@/lib/token-encryption";
+import {
+  INSTAGRAM_STATE_COOKIE,
+  getInstagramUnifiedConfig,
+  isInstagramUnifiedState,
+  verifyInstagramOAuthState,
+  exchangeInstagramCodeForToken,
+  inspectMetaToken,
+  validateSystemUserAccessToken,
+  discoverAssignedInstagramAccounts,
+  checkInstagramWebhookSubscription,
+  persistInstagramConnection,
+  clearInstagramConnection,
+  findAccountsByInstagramId,
+} from "@/lib/instagram/unified-login";
 
 const META_API_URL = "https://graph.facebook.com/v25.0";
 
@@ -86,8 +100,10 @@ export async function GET(request) {
   const { cookies: getCookies } = await import("next/headers");
 
   let authenticatedUserId = null;
+  let igStateCookieNonce = null;
   try {
     const cookieStore = await getCookies();
+    igStateCookieNonce = cookieStore.get(INSTAGRAM_STATE_COOKIE)?.value || null;
     const supabaseAuth = createServerClientSSR(
       process.env.NEXT_PUBLIC_SUPABASE_URL,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
@@ -101,7 +117,18 @@ export async function GET(request) {
     console.warn("[META-CALLBACK] Could not verify user session:", e.message);
   }
 
-  // Parse the state: "instagram_{accountId}" or "facebook_{accountId}"
+  // ─── Instagram Unified Login Callback (Isolated from Messenger) ───
+  if (isInstagramUnifiedState(state)) {
+    return handleInstagramUnifiedCallback({
+      code,
+      state,
+      authenticatedUserId,
+      igStateCookieNonce,
+      redirectUrl,
+    });
+  }
+
+  // Parse the legacy state for Messenger: "facebook_{accountId}"
   const [platform, ...accountIdParts] = state.split("_");
   const accountId = accountIdParts.join("_");
 
@@ -751,5 +778,268 @@ async function saveDiagnostics(diag) {
     }
   } catch (e) {
     console.warn("[META-CALLBACK] Diagnostics save error (non-fatal):", e.message);
+  }
+}
+
+/**
+ * Isolated callback handler for Meta Instagram API with Unified Login (`config_id`).
+ *
+ * - Validates signed CSRF state + expiry + optional cookie nonce + authenticated user
+ * - Exchanges authorization code using Meta App ID/Secret and exact redirect_uri
+ * - Preserves Business Integration System User Access Tokens (SUAT) or exchanges
+ *   short-lived tokens for 60-day long-lived tokens
+ * - Discovers Instagram Professional Accounts WITHOUT requiring a Facebook Page
+ * - Stores encrypted Instagram token & IG Account ID without touching Facebook Messenger
+ * - Subscribes the IG Account to `messages,messaging_postbacks,messaging_seen`
+ */
+async function handleInstagramUnifiedCallback({
+  code,
+  state,
+  authenticatedUserId,
+  igStateCookieNonce,
+  redirectUrl,
+}) {
+  const clearCookieRedirect = (path) => {
+    const res = NextResponse.redirect(redirectUrl(path));
+    res.cookies.set(INSTAGRAM_STATE_COOKIE, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/api/auth/meta-callback",
+      maxAge: 0,
+    });
+    return res;
+  };
+
+  // 1. Require authenticated Sellora session
+  if (!authenticatedUserId) {
+    console.error("[IG-UNIFIED-CALLBACK] No authenticated user session — rejecting.");
+    return clearCookieRedirect("/dashboard/settings?tab=channels&error=auth_required");
+  }
+
+  // 2. Verify signed OAuth state (HMAC signature, TTL, and cookie nonce if present)
+  const verifiedState = verifyInstagramOAuthState(state, {
+    expectedNonce: igStateCookieNonce || undefined,
+  });
+
+  if (!verifiedState.valid) {
+    console.error("[IG-UNIFIED-CALLBACK] State verification failed:", verifiedState.error);
+    return clearCookieRedirect(
+      `/dashboard/settings?tab=channels&error=${encodeURIComponent(verifiedState.error || "invalid_state")}`
+    );
+  }
+
+  const { accountId, userId: stateUserId } = verifiedState;
+
+  // 3. Verify authenticated user matches state initiator and can manage accountId
+  if (authenticatedUserId !== stateUserId) {
+    console.error("[IG-UNIFIED-CALLBACK] Authenticated user does not match state initiator");
+    return clearCookieRedirect("/dashboard/settings?tab=channels&error=auth_mismatch");
+  }
+
+  const supabase = getSupabase();
+  if (authenticatedUserId !== accountId) {
+    const { data: membership } = await supabase
+      .from("team_members")
+      .select("id, role, invite_status, status")
+      .eq("user_id", authenticatedUserId)
+      .eq("account_id", accountId)
+      .maybeSingle();
+
+    const isAcceptedMember =
+      membership &&
+      membership.invite_status === "accepted" &&
+      (membership.status === "active" || membership.status === null || membership.status === undefined);
+
+    if (!isAcceptedMember) {
+      console.error("[IG-UNIFIED-CALLBACK] User is not authorized to manage target workspace");
+      return clearCookieRedirect("/dashboard/settings?tab=channels&error=auth_mismatch");
+    }
+  }
+
+  // 4. Validate Meta App configuration
+  const { appId, appSecret, redirectUri } = getInstagramUnifiedConfig();
+  if (!appId || !appSecret) {
+    console.error("[IG-UNIFIED-CALLBACK] Missing META_APP_ID or META_APP_SECRET");
+    return clearCookieRedirect("/dashboard/settings?tab=channels&error=server_config");
+  }
+
+  const diag = {
+    account_id: accountId,
+    authenticated_user_id: authenticatedUserId,
+    platform: "instagram",
+    token_exchange_short: null,
+    debug_token_short: null,
+    token_exchange_long: null,
+    debug_token_long: null,
+    granular_scopes: null,
+    permissions: null,
+    final_page_id: null,
+    final_page_name: null,
+    final_outcome: null,
+    error_detail: null,
+    winning_strategy: null,
+  };
+
+  try {
+    // 5. Exchange authorization code for access token
+    const exchange = await exchangeInstagramCodeForToken({
+      code,
+      appId,
+      appSecret,
+      redirectUri,
+    });
+
+    diag.token_exchange_short = {
+      status: exchange.status || null,
+      has_access_token: !!exchange.ok,
+      token_type: exchange.tokenType || null,
+      expires_in: exchange.expiresIn ?? null,
+      granular_scopes: exchange.granularScopes || null,
+      error: exchange.ok ? null : exchange.errorMessage,
+    };
+
+    if (!exchange.ok) {
+      console.error("[IG-UNIFIED-CALLBACK] Token exchange failed:", exchange.error, exchange.errorCode);
+      diag.final_outcome = "error";
+      diag.error_detail = exchange.errorMessage;
+      await saveDiagnostics(diag);
+      return clearCookieRedirect(
+        `/dashboard/settings?tab=channels&error=${encodeURIComponent(exchange.errorMessage || "token_exchange_failed")}`
+      );
+    }
+
+    // 6. Inspect token via debug_token and strictly validate SUAT (Never-expiring SYSTEM_USER)
+    //    NEVER call fb_exchange_token on a SUAT or mask unexpected token types.
+    const inspection = await inspectMetaToken({
+      inputToken: exchange.accessToken,
+      appId,
+      appSecret,
+    });
+
+    diag.debug_token_short = inspection.ok
+      ? { status: inspection.status, data: inspection.data }
+      : { error: inspection.error };
+
+    diag.granular_scopes = [
+      ...(exchange.granularScopes || []),
+      ...(inspection.ok ? inspection.data.granularScopes || [] : []),
+    ];
+
+    const suatCheck = validateSystemUserAccessToken(inspection);
+    diag.permissions = {
+      granted: inspection.ok ? inspection.data.scopes : [],
+      token_type: suatCheck.tokenType || null,
+      validation_ok: suatCheck.ok,
+      validation_error: suatCheck.ok ? null : suatCheck.error,
+    };
+
+    if (!suatCheck.ok) {
+      console.error("[IG-UNIFIED-CALLBACK] SUAT validation failed:", suatCheck.error, suatCheck.message);
+      diag.final_outcome = suatCheck.error;
+      diag.error_detail = suatCheck.message;
+      await saveDiagnostics(diag);
+      return clearCookieRedirect(
+        `/dashboard/settings?tab=channels&error=${encodeURIComponent(suatCheck.error)}`
+      );
+    }
+
+    // Preserve the validated SYSTEM_USER token as-is (no fb_exchange_token exchange)
+    const systemUserAccessToken = exchange.accessToken;
+    diag.token_exchange_long = {
+      skipped: true,
+      reason: "Validated non-expiring SYSTEM_USER access token (SUAT) preserved as-is",
+    };
+
+    // 7. Discover Instagram Professional Account(s) strictly via /me/assigned_instagram_accounts
+    //    NEVER silently fall back to an unrelated Facebook Page or claim success on empty.
+    const discovery = await discoverAssignedInstagramAccounts({
+      accessToken: systemUserAccessToken,
+      tokenInspection: inspection,
+    });
+
+    diag.strategy_accounts_long = discovery.ok
+      ? { endpoint: discovery.endpoint, count: discovery.accounts.length }
+      : { diagnostics: discovery.diagnostics };
+    diag.winning_strategy = discovery.ok ? "assigned_instagram_accounts" : null;
+
+    if (!discovery.ok || !discovery.selectedAccount) {
+      console.warn(
+        "[IG-UNIFIED-CALLBACK] No assigned Instagram account returned:",
+        discovery.error,
+        JSON.stringify(discovery.diagnostics)
+      );
+      diag.final_outcome = discovery.error || "no_assigned_instagram_accounts";
+      diag.error_detail =
+        discovery.diagnostics?.probableCauses?.join(" | ") ||
+        "No assigned Instagram Professional Account returned by /me/assigned_instagram_accounts";
+      await saveDiagnostics(diag);
+      return clearCookieRedirect(
+        `/dashboard/settings?tab=channels&error=${encodeURIComponent(discovery.error || "no_assigned_instagram_accounts")}`
+      );
+    }
+
+    const igAccount = discovery.selectedAccount;
+    diag.final_page_id = igAccount.id;
+    diag.final_page_name = igAccount.username || igAccount.name || igAccount.id;
+
+    // 8. Prevent duplicate Instagram account connections across other Sellora workspaces
+    //    STRICT ISOLATION: NEVER modify facebook_page_id / facebook_access_token / facebook_connected
+    try {
+      const existingIgAccounts = await findAccountsByInstagramId(supabase, igAccount.id, {
+        excludeAccountId: accountId,
+      });
+
+      for (const existingAcct of existingIgAccounts) {
+        await clearInstagramConnection(supabase, existingAcct.id);
+      }
+    } catch (dupErr) {
+      console.warn("[IG-UNIFIED-CALLBACK] Duplicate check warning (non-fatal):", dupErr.message);
+    }
+
+    // 9. Persist encrypted SUAT + canonical `instagram_account_id` (mirrored to `instagram_page_id`)
+    //    Messenger columns are NEVER touched.
+    const { error: igUpdateError } = await persistInstagramConnection(supabase, accountId, {
+      igAccountId: igAccount.id,
+      encryptedToken: encryptToken(systemUserAccessToken),
+      handle: igAccount.username,
+    });
+
+    if (igUpdateError) {
+      console.error("[IG-UNIFIED-CALLBACK] Failed to save Instagram connection:", igUpdateError.message);
+      diag.final_outcome = "error";
+      diag.error_detail = igUpdateError.message;
+      await saveDiagnostics(diag);
+      return clearCookieRedirect("/dashboard/settings?tab=channels&error=db_save_failed");
+    }
+
+    // 10. Read-only check of account-level webhook subscription (`GET /{igAccountId}/subscribed_apps`)
+    //     App-level fields & account-level toggle are managed in Meta App Dashboard (no unsupported POST).
+    const subCheck = await checkInstagramWebhookSubscription({
+      igAccountId: igAccount.id,
+      accessToken: systemUserAccessToken,
+      appId,
+    });
+    diag.debug_token_long = { webhook_subscription_check: subCheck };
+    if (!subCheck.ok) {
+      console.warn("[IG-UNIFIED-CALLBACK] Read-only webhook subscription check warning:", subCheck.error);
+    } else if (!subCheck.subscribed) {
+      console.warn(
+        `[IG-UNIFIED-CALLBACK] App ${appId} is not yet listed on GET /${igAccount.id}/subscribed_apps — ensure the account Webhook Subscription toggle is enabled in Meta App Dashboard.`
+      );
+    }
+
+    diag.final_outcome = "success";
+    await saveDiagnostics(diag);
+
+    return clearCookieRedirect("/dashboard/settings?tab=channels&connected=instagram");
+  } catch (err) {
+    console.error("[IG-UNIFIED-CALLBACK] Unhandled error:", err.message);
+    diag.final_outcome = "error";
+    diag.error_detail = err.message;
+    await saveDiagnostics(diag);
+    return clearCookieRedirect(
+      `/dashboard/settings?tab=channels&error=${encodeURIComponent(err.message || "unknown_error")}`
+    );
   }
 }

@@ -7,6 +7,7 @@ import { verifyMetaSignature } from "@/lib/channels/verify";
 import { logSecurityEvent } from "@/lib/security-logger";
 import { decryptToken } from "@/lib/token-encryption";
 import { claimWebhookEvent, completeWebhookEvent, failWebhookEvent } from "@/lib/webhooks/event-claim";
+import { findAccountsByInstagramId } from "@/lib/instagram/unified-login";
 import crypto from 'crypto';
 
 let _supabase = null;
@@ -109,64 +110,86 @@ export async function POST(request) {
 
   // Process ALL parsed events (handles batched webhooks)
   for (const event of parsed) {
-    if (event.type !== "message") {
-      continue; // Skip postbacks and other non-message events
+    // Acknowledge read receipts (`messaging_seen`) without creating a chat message
+    if (event.type === "read") {
+      continue;
+    }
+
+    if (event.type !== "message" && event.type !== "postback") {
+      continue;
+    }
+
+    if (!event.pageId || !event.senderId) {
+      continue;
     }
 
     try {
-      // Look up the account that this page/IG ID belongs to
-      const { data: accounts } = await getSupabase()
-        .from("accounts")
-        .select("id, instagram_access_token, facebook_access_token")
-        .or(`instagram_page_id.eq.${event.pageId},facebook_page_id.eq.${event.pageId}`);
+      // Look up the account strictly by canonical `instagram_account_id` first,
+      // then legacy `instagram_page_id`, and only fall back to `facebook_page_id`
+      // for legacy unmigrated connections.
+      let accounts = await findAccountsByInstagramId(getSupabase(), event.pageId);
 
       if (!accounts || accounts.length === 0) {
-        console.error("[IG-WEBHOOK] No account found for page/IG ID:", event.pageId);
+        const legacyRes = await getSupabase()
+          .from("accounts")
+          .select("id, instagram_page_id, instagram_access_token, facebook_access_token")
+          .eq("facebook_page_id", event.pageId);
+        accounts = legacyRes.data || [];
+      }
+
+      if (!accounts || accounts.length === 0) {
+        console.error("[IG-WEBHOOK] No account found for IG ID:", event.pageId);
         continue;
       }
 
       if (accounts.length > 1) {
-        console.warn(`[IG-WEBHOOK] Multiple accounts (${accounts.length}) share ID: ${event.pageId}. Picking the one with a valid access token.`);
+        console.warn(`[IG-WEBHOOK] Multiple accounts (${accounts.length}) share IG ID: ${event.pageId}. Picking the one with an Instagram access token.`);
       }
 
-      // Prefer the account that has a valid access token
-      const account = accounts.find(a => a.instagram_access_token || a.facebook_access_token) || accounts[0];
+      // Prefer the account with an Instagram access token (strictly isolated from Messenger)
+      const account =
+        accounts.find((a) => a.instagram_access_token) ||
+        accounts.find((a) => a.facebook_access_token) ||
+        accounts[0];
       const rawToken = account?.instagram_access_token || account?.facebook_access_token;
 
       // Decrypt the token (no-op if plaintext — backward compatible)
       const igAccessToken = rawToken ? decryptToken(rawToken) : null;
 
       if (!igAccessToken) {
-        console.warn("[IG-WEBHOOK] No Instagram token found for page:", event.pageId);
-        console.warn("[IG-WEBHOOK] Message will still be processed & stored, but replies cannot be delivered");
-      } else {
-        console.log("[IG-WEBHOOK] ✅ Instagram token found and decrypted for page:", event.pageId);
+        console.warn("[IG-WEBHOOK] No Instagram token found for IG account:", event.pageId);
       }
 
-      // Try to get the sender's profile (name + pic) — only if we have a token
+      // Try to get the sender's profile (name, username, pic) — only if we have a token
       let profile = null;
       if (igAccessToken) {
         try {
           profile = await getUserProfile({
             userId: event.senderId,
             accessToken: igAccessToken,
+            channel: "instagram",
           });
         } catch (profileErr) {
           console.warn("[IG-WEBHOOK] Could not fetch profile:", profileErr.message);
         }
       }
 
-      // Extract media URLs from attachments
+      // Extract media URLs from attachments (image, video, audio, share, reel)
       const mediaUrls = (event.attachments || [])
-        .filter((a) => a.type === "image" || a.type === "video")
+        .filter((a) => ["image", "video", "audio", "ig_reel", "share"].includes(a.type))
         .map((a) => a.payload?.url)
         .filter(Boolean);
 
+      const messageText =
+        event.type === "postback"
+          ? event.title || event.payload || null
+          : event.text;
+
       const processorPayload = {
         senderId: event.senderId,
-        senderName: profile?.name || null,
+        senderName: profile?.name || (profile?.username ? `@${profile.username}` : null),
         senderProfilePic: profile?.profile_pic || null,
-        text: event.text,
+        text: messageText,
         mediaUrls,
         channel: "instagram",
         pageId: event.pageId,
@@ -175,9 +198,14 @@ export async function POST(request) {
         accountId: account.id,
       };
 
+      // Deterministic event ID guarantees duplicate webhook deliveries are idempotently ignored
+      const externalEventId =
+        event.messageId ||
+        `ig:${event.type}:${event.pageId}:${event.senderId}:${event.timestamp || "0"}`;
+
       const lease = await claimWebhookEvent({
         provider: "instagram",
-        externalEventId: event.messageId || `ig:${event.senderId}:${Date.now()}`,
+        externalEventId,
         accountId: account.id,
         payload: { ...processorPayload, accessToken: undefined },
       });
@@ -189,7 +217,7 @@ export async function POST(request) {
       try {
         await processIncomingMessage(processorPayload);
         await completeWebhookEvent(lease.eventId);
-        console.log(`[IG-WEBHOOK] Processed message from ${event.senderId}: "${event.text?.substring(0, 50)}..."`);
+        console.log(`[IG-WEBHOOK] Processed ${event.type} from ${event.senderId}`);
       } catch (procErr) {
         await failWebhookEvent(lease.eventId, procErr.message, {
           attempts: lease.attempts,
@@ -199,7 +227,7 @@ export async function POST(request) {
       }
 
     } catch (err) {
-      console.error("[IG-WEBHOOK] Error processing Instagram message:", err.message);
+      console.error("[IG-WEBHOOK] Error processing Instagram event:", err.message);
     }
   }
 

@@ -82,8 +82,18 @@ export async function sendMessage({ recipientId, message, pageId, accessToken })
   }
 
   if (!response.ok) {
-    console.error("Meta Messaging API error:", data);
-    throw new Error(data.error?.message || "Failed to send message");
+    const errCode = data?.error?.code;
+    const errSubcode = data?.error?.error_subcode;
+    console.error("Meta Messaging API error:", {
+      code: errCode,
+      subcode: errSubcode,
+      type: data?.error?.type,
+      message: data?.error?.message,
+    });
+    if (errCode === 190) {
+      throw new Error("Meta access token expired or revoked — reconnect channel in Settings");
+    }
+    throw new Error(data?.error?.message || "Failed to send message");
   }
 
   return data;
@@ -143,18 +153,31 @@ export async function sendProductCard({ recipientId, product, pageId, accessToke
 
 /**
  * Get user profile from Meta Graph API
- * Returns name and profile_pic if available
+ * Supports both Instagram IGSIDs (name, username, profile_pic) and Facebook PSIDs (name, profile_pic).
  */
-export async function getUserProfile({ userId, accessToken }) {
+export async function getUserProfile({ userId, accessToken, channel } = {}) {
   try {
-    const response = await fetch(
-      `${META_API_URL}/${userId}?fields=name,profile_pic`,
+    const fields = channel === "instagram" ? "name,username,profile_pic" : "name,profile_pic";
+    let response = await fetch(
+      `${META_API_URL}/${userId}?fields=${fields}`,
       {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
       }
     );
+
+    // Fallback to basic fields if username is rejected for a specific user/token scope
+    if (!response.ok && channel === "instagram") {
+      response = await fetch(
+        `${META_API_URL}/${userId}?fields=name,profile_pic`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
+    }
 
     if (!response.ok) return null;
     return await response.json();
@@ -164,9 +187,9 @@ export async function getUserProfile({ userId, accessToken }) {
 }
 
 /**
- * Parse incoming webhook payload from Instagram
- * Instagram uses the same structure as Messenger but entry object differs
- * Handles batched entries (Meta can send multiple entries per payload)
+ * Parse incoming webhook payload from Instagram (Unified Login & legacy formats)
+ * Supports `messages`, `messaging_postbacks`, and `messaging_seen` (`read`).
+ * Handles batched entries (Meta can send multiple entries per payload).
  */
 export function parseInstagramWebhook(body) {
   const results = [];
@@ -177,36 +200,50 @@ export function parseInstagramWebhook(body) {
     if (messagingEvents.length === 0) continue;
 
     for (const event of messagingEvents) {
-      const pageId = entry.id;
+      const pageId = entry.id ? String(entry.id) : null;
 
-      // Skip echo messages (messages sent by the page itself)
-      if (event.message?.is_echo) continue;
+      // Skip echo messages (messages sent by the business account itself) or deleted tombstones
+      if (event.message?.is_echo || event.message?.is_deleted) continue;
 
-      // Handle text messages
+      // Handle text & media messages
       if (event.message) {
         results.push({
           type: "message",
-          senderId: event.sender?.id,
-          recipientId: event.recipient?.id,
+          senderId: event.sender?.id ? String(event.sender.id) : null,
+          recipientId: event.recipient?.id ? String(event.recipient.id) : null,
           pageId,
           timestamp: event.timestamp,
-          messageId: event.message.mid,
+          messageId: event.message.mid || null,
           text: event.message.text || null,
           attachments: event.message.attachments || [],
           isStoryReply: !!event.message.reply_to?.story,
         });
       }
 
-      // Handle postback (button clicks like "Order Now")
+      // Handle postbacks (`messaging_postbacks`)
       if (event.postback) {
         results.push({
           type: "postback",
-          senderId: event.sender?.id,
-          recipientId: event.recipient?.id,
+          senderId: event.sender?.id ? String(event.sender.id) : null,
+          recipientId: event.recipient?.id ? String(event.recipient.id) : null,
           pageId,
           timestamp: event.timestamp,
-          payload: event.postback.payload,
-          title: event.postback.title,
+          messageId: event.postback.mid || null,
+          payload: event.postback.payload || null,
+          title: event.postback.title || null,
+        });
+      }
+
+      // Handle read receipts (`messaging_seen`)
+      if (event.read) {
+        results.push({
+          type: "read",
+          senderId: event.sender?.id ? String(event.sender.id) : null,
+          recipientId: event.recipient?.id ? String(event.recipient.id) : null,
+          pageId,
+          timestamp: event.timestamp,
+          watermark: event.read.watermark ?? null,
+          messageId: event.read.mid || null,
         });
       }
     }

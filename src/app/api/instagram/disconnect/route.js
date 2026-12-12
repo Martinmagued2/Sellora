@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuthUser } from '@/lib/auth-helper';
+import { clearInstagramConnection } from '@/lib/instagram/unified-login';
 
 let _admin = null;
 function admin() {
@@ -14,11 +15,7 @@ export async function POST(req) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const db = admin();
-    const { error } = await db.from('accounts').update({
-      instagram_connected: false,
-      instagram_page_id: null,
-      instagram_access_token: null,
-    }).eq('id', user.id);
+    const { error } = await clearInstagramConnection(db, user.id);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
