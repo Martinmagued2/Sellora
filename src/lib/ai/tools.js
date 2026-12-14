@@ -1,7 +1,28 @@
+/**
+ * Production-Grade Multi-Agent Tool Registry
+ *
+ * Security & Reliability Guarantees:
+ *  - Every query is strictly scoped to the server-provided `accountId` (never trusted from LLM args).
+ *  - Order lookup tools (`get_order_status`, `get_customer_orders`) strictly enforce
+ *    `customer_id = customerId` so one customer can NEVER view another customer's orders.
+ *  - `create_order` enforces:
+ *      1. Explicit `confirmed: true` flag (refuses unconfirmed orders in code)
+ *      2. Server-side product & variant price/stock validation (never trusts LLM totals)
+ *      3. Duplicate-order idempotency protection (3-minute window for identical orders)
+ *      4. Atomic conditional coupon usage increment
+ *      5. Tenant-scoped stock decrement
+ *  - Least-privilege per-agent toolsets:
+ *      - Sales: Read catalog/coupons/orders + Write `create_order`
+ *      - Support: Read policies/FAQs/orders/products + Write `record_support_issue`
+ *      - Order Tracker: Strictly Read-Only (`get_customer_orders`, `get_order_status`, `search_faq`, `search_knowledge_base`)
+ *  - Safe regex escaping (no ReDoS) and untrusted-data sanitization on retrieved content.
+ */
+
 import { tool } from "ai";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
 import { dispatchWebhook } from "@/lib/webhooks";
+import { sanitizeUntrustedData } from "./security";
 
 let _supabase = null;
 function getSupabase() {
@@ -14,318 +35,672 @@ function getSupabase() {
   return _supabase;
 }
 
-// Helper to fetch account context
-const getAccountCurrency = async (accountId) => {
+function escapeRegex(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function getAccountCurrency(accountId) {
   const { data } = await getSupabase()
     .from("accounts")
     .select("currency")
     .eq("id", accountId)
-    .single();
+    .maybeSingle();
   return data?.currency || "EGP";
-};
+}
+
+/**
+ * Resolve variant pricing & stock safely from a product record.
+ */
+function resolveProductVariant(product, requestedVariant) {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  if (!requestedVariant) {
+    return {
+      ok: true,
+      unitPrice: Number(product.price) || 0,
+      availableStock: Number(product.stock) || 0,
+      matchedVariant: null,
+      requiresVariantSelection: variants.length > 0 && variants.some((v) => (v.stock ?? 0) > 0),
+    };
+  }
+
+  const reqLower = String(requestedVariant).trim().toLowerCase();
+  const matched = variants.find(
+    (v) => String(v?.name || "").trim().toLowerCase() === reqLower
+  );
+
+  if (!matched) {
+    return {
+      ok: false,
+      error: `Variant "${requestedVariant}" is not available for ${product.name}. Available options: ${variants.map((v) => v.name).join(", ") || "none"}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    unitPrice: matched.price !== undefined && matched.price !== null ? Number(matched.price) : Number(product.price) || 0,
+    availableStock: matched.stock !== undefined && matched.stock !== null ? Number(matched.stock) : Number(product.stock) || 0,
+    matchedVariant: matched.name,
+    requiresVariantSelection: false,
+  };
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SHARED READ-ONLY TOOL BUILDERS (Tenant-Isolated, Zero Duplication)
+// ═════════════════════════════════════════════════════════════════════════════
+
+function buildSearchProductsTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Search the store's active inventory for products by name or category.",
+    inputSchema: z.object({
+      query: z.string().optional().describe("Search term, product name, or category"),
+      search_query: z.string().optional().describe("Alternative search query parameter"),
+    }),
+    execute: async ({ query, search_query }) => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      const finalQuery = (query || search_query || "").trim();
+
+      let dbQuery = getSupabase()
+        .from("products")
+        .select("id, name, description, price, stock, category, variants")
+        .eq("account_id", accountId)
+        .eq("status", "active")
+        .neq("hidden_from_ai", true)
+        .gt("stock", 0)
+        .limit(10);
+
+      if (finalQuery) {
+        dbQuery = dbQuery.ilike("name", `%${finalQuery}%`);
+      }
+
+      const { data, error } = await dbQuery;
+      if (error) return { success: false, error: "Failed to search products" };
+      if (!data || data.length === 0) {
+        return { success: true, message: "No active in-stock products found matching that query.", products: [] };
+      }
+
+      const currency = await getAccountCurrency(accountId);
+      return {
+        success: true,
+        currency,
+        products: data.map((p) => ({
+          id: p.id,
+          name: sanitizeUntrustedData(p.name, 100),
+          description: sanitizeUntrustedData(p.description, 200),
+          price: p.price,
+          stock: p.stock,
+          category: sanitizeUntrustedData(p.category, 60),
+          variants: p.variants || [],
+        })),
+      };
+    },
+  });
+}
+
+function buildRecommendProductsTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Recommend in-stock store products matching customer needs, preferences, colors, sizes, or categories.",
+    inputSchema: z.object({
+      query: z.string().min(1).describe("Customer's need, preference, or keywords"),
+    }),
+    execute: async ({ query }) => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      const searchTerms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (searchTerms.length === 0) {
+        return { success: false, error: "Please describe what the customer is looking for" };
+      }
+
+      const { data: products, error } = await getSupabase()
+        .from("products")
+        .select("id, name, description, price, stock, category, variants")
+        .eq("account_id", accountId)
+        .eq("status", "active")
+        .neq("hidden_from_ai", true)
+        .gt("stock", 0);
+
+      if (error) return { success: false, error: "Failed to search products" };
+      if (!products || products.length === 0) {
+        return { success: true, message: "No products available at the moment.", products: [] };
+      }
+
+      const scored = products.map((product) => {
+        let score = 0;
+        const nameLower = (product.name || "").toLowerCase();
+        const descLower = (product.description || "").toLowerCase();
+        const catLower = (product.category || "").toLowerCase();
+        const variantText = (product.variants || []).map((v) => v.name).join(" ").toLowerCase();
+        const allText = `${nameLower} ${descLower} ${catLower} ${variantText}`;
+
+        for (const term of searchTerms) {
+          if (nameLower.includes(term)) score += 10;
+          if (catLower.includes(term)) score += 8;
+          if (variantText.includes(term)) score += 7;
+          if (descLower.includes(term)) score += 5;
+          if (allText.includes(term)) score += 2;
+        }
+        if (product.stock > 0) score += 3;
+        return { ...product, score };
+      });
+
+      const recommendations = scored
+        .filter((p) => p.score > 3)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+
+      const currency = await getAccountCurrency(accountId);
+      const format = (list) =>
+        list.map(({ score: _s, ...p }) => ({
+          id: p.id,
+          name: sanitizeUntrustedData(p.name, 100),
+          description: sanitizeUntrustedData(p.description, 200),
+          price: p.price,
+          stock: p.stock,
+          category: sanitizeUntrustedData(p.category, 60),
+          variants: p.variants || [],
+        }));
+
+      if (recommendations.length === 0) {
+        return {
+          success: true,
+          currency,
+          query,
+          message: `No exact match found for "${query}". Here are available in-stock store items.`,
+          products: format(products.slice(0, 5)),
+        };
+      }
+
+      return { success: true, currency, query, products: format(recommendations) };
+    },
+  });
+}
+
+function buildSearchFaqTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Search the store's FAQ knowledge base for verified answers about shipping, returns, hours, and policies.",
+    inputSchema: z.object({
+      query: z.string().min(1).describe("Topic or question to search in the store's FAQs"),
+    }),
+    execute: async ({ query }) => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      const searchTerms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (searchTerms.length === 0) return { success: false, error: "Query is required" };
+
+      const { data: faqs, error } = await getSupabase()
+        .from("faqs")
+        .select("id, question, answer, category")
+        .eq("account_id", accountId)
+        .eq("is_active", true);
+
+      if (error) return { success: false, error: "Failed to search FAQs" };
+      if (!faqs || faqs.length === 0) {
+        return {
+          success: true,
+          found: false,
+          message: "No FAQ entries are configured for this store. Do not invent store policies.",
+        };
+      }
+
+      const scored = faqs.map((faq) => {
+        let score = 0;
+        const qLower = (faq.question || "").toLowerCase();
+        const aLower = (faq.answer || "").toLowerCase();
+        const cLower = (faq.category || "").toLowerCase();
+        const allText = `${qLower} ${aLower} ${cLower}`;
+
+        for (const term of searchTerms) {
+          if (qLower.includes(term)) score += 10;
+          if (cLower.includes(term)) score += 8;
+          if (aLower.includes(term)) score += 5;
+          if (allText.includes(term)) score += 2;
+        }
+        return { ...faq, score };
+      });
+
+      const matches = scored
+        .filter((f) => f.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
+
+      if (matches.length === 0) {
+        return {
+          success: true,
+          found: false,
+          message: "No matching FAQ found in store records. Do not invent store policies; offer to check with the store team if needed.",
+        };
+      }
+
+      return {
+        success: true,
+        found: true,
+        faqs: matches.map((m) => ({
+          id: m.id,
+          category: sanitizeUntrustedData(m.category, 60),
+          question: sanitizeUntrustedData(m.question, 160),
+          answer: sanitizeUntrustedData(m.answer, 400),
+        })),
+      };
+    },
+  });
+}
+
+function buildSearchKnowledgeBaseTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Search the store's uploaded knowledge base documents for policies, size guides, care instructions, or shipping details.",
+    inputSchema: z.object({
+      query: z.string().min(1).describe("Topic or question to search for"),
+    }),
+    execute: async ({ query }) => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      try {
+        const { data: docs, error } = await getSupabase()
+          .from("knowledge_documents")
+          .select("id, title, chunks")
+          .eq("account_id", accountId)
+          .eq("is_active", true);
+
+        if (error) return { success: false, error: "Failed to search knowledge base" };
+        if (!docs || docs.length === 0) {
+          return { success: true, found: false, results: [], message: "No knowledge base documents available." };
+        }
+
+        const queryTerms = String(query || "")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((t) => t.length > 2)
+          .slice(0, 12);
+
+        const scored = [];
+        for (const doc of docs) {
+          const chunks = Array.isArray(doc.chunks) ? doc.chunks : [];
+          for (const chunk of chunks) {
+            const chunkLower = String(chunk || "").toLowerCase();
+            let score = 0;
+            for (const term of queryTerms) {
+              const safeRegex = new RegExp(escapeRegex(term), "g");
+              const matches = (chunkLower.match(safeRegex) || []).length;
+              score += matches;
+            }
+            if (score > 0) {
+              scored.push({
+                source: sanitizeUntrustedData(doc.title, 100),
+                content: sanitizeUntrustedData(chunk, 500),
+                score,
+              });
+            }
+          }
+        }
+
+        scored.sort((a, b) => b.score - a.score);
+        const top = scored.slice(0, 3);
+
+        if (top.length === 0) {
+          return { success: true, found: false, results: [], message: "No matching documents found." };
+        }
+
+        return {
+          success: true,
+          found: true,
+          results: top.map(({ source, content }) => ({ source, content })),
+        };
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    },
+  });
+}
+
+function buildValidateCouponTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Validate a coupon code against the backend database (active status, dates, usage limit, minimum order value) and compute the discount.",
+    inputSchema: z.object({
+      code: z.string().min(1).describe("The exact coupon code provided by the customer (e.g. 'SAVE10')"),
+      order_total: z.coerce.number().min(0).optional().describe("Current server-calculated subtotal"),
+    }),
+    execute: async ({ code, order_total }) => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      const normalizedCode = String(code || "").trim().toUpperCase();
+      if (!normalizedCode) {
+        return { success: false, valid: false, error: "Coupon code is required" };
+      }
+
+      const now = new Date();
+      const { data: coupon, error } = await getSupabase()
+        .from("coupons")
+        .select("*")
+        .eq("account_id", accountId)
+        .eq("code", normalizedCode)
+        .maybeSingle();
+
+      if (error || !coupon) {
+        return {
+          success: true,
+          valid: false,
+          error: "Invalid coupon code. This code does not exist for this store.",
+        };
+      }
+
+      if (!coupon.is_active) {
+        return { success: true, valid: false, error: "This coupon is no longer active." };
+      }
+      if (coupon.starts_at && new Date(coupon.starts_at) > now) {
+        return { success: true, valid: false, error: "This coupon is not active yet." };
+      }
+      if (coupon.expires_at && new Date(coupon.expires_at) < now) {
+        return { success: true, valid: false, error: "This coupon has expired." };
+      }
+      if (coupon.max_uses !== null && coupon.used_count >= coupon.max_uses) {
+        return { success: true, valid: false, error: "This coupon has reached its usage limit." };
+      }
+
+      const currency = await getAccountCurrency(accountId);
+      const minOrder = Number(coupon.min_order_value) || 0;
+      const total = Number(order_total) || 0;
+
+      if (order_total !== undefined && minOrder > 0 && total < minOrder) {
+        return {
+          success: true,
+          valid: false,
+          error: `Minimum order value is ${minOrder} ${currency}. Current subtotal is ${total} ${currency}.`,
+        };
+      }
+
+      let discountAmount = 0;
+      if (coupon.type === "percentage") {
+        discountAmount = Math.min(total * (Number(coupon.value) / 100), total);
+      } else if (coupon.type === "fixed") {
+        discountAmount = total > 0 ? Math.min(Number(coupon.value), total) : Number(coupon.value);
+      }
+
+      return {
+        success: true,
+        valid: true,
+        discount_amount: Number(discountAmount.toFixed(2)),
+        currency,
+        coupon: {
+          code: coupon.code,
+          type: coupon.type,
+          value: coupon.value,
+          min_order_value: minOrder,
+          applies_to: coupon.applies_to,
+        },
+        message:
+          coupon.type === "percentage"
+            ? `${coupon.value}% discount valid! Saves ${discountAmount.toFixed(2)} ${currency}.`
+            : coupon.type === "fixed"
+            ? `${coupon.value} ${currency} discount valid!`
+            : "Free shipping coupon is valid!",
+      };
+    },
+  });
+}
+
+function buildGetCustomerOrdersTool(accountId, customerId) {
+  return tool({
+    description:
+      "READ-ONLY: Retrieve the authenticated customer's own recent orders (strictly scoped to this customer and merchant).",
+    inputSchema: z.object({}),
+    execute: async () => {
+      if (!accountId || !customerId) {
+        return {
+          success: false,
+          error: "Customer identity could not be verified. Cannot retrieve order records.",
+        };
+      }
+
+      const { data, error } = await getSupabase()
+        .from("orders")
+        .select(
+          "order_number, status, payment_status, total, currency, tracking_number, carrier, created_at, items"
+        )
+        .eq("account_id", accountId)
+        .eq("customer_id", customerId)
+        .order("created_at", { ascending: false })
+        .limit(5);
+
+      if (error) return { success: false, error: "Failed to fetch customer orders" };
+      if (!data || data.length === 0) {
+        return { success: true, orders: [], message: "No orders found for your account." };
+      }
+
+      return {
+        success: true,
+        orders: data.map((o) => ({
+          order_number: o.order_number,
+          status: o.status,
+          payment_status: o.payment_status || "unpaid",
+          total: o.total,
+          currency: o.currency || "EGP",
+          tracking_number: o.tracking_number || null,
+          carrier: o.carrier || null,
+          tracking_available: Boolean(o.tracking_number),
+          created_at: o.created_at,
+          items: o.items || [],
+        })),
+      };
+    },
+  });
+}
+
+function buildGetOrderStatusTool(accountId, customerId) {
+  return tool({
+    description:
+      "READ-ONLY: Check the status and tracking info of a specific order owned by THIS verified customer. Never returns orders belonging to other customers.",
+    inputSchema: z.object({
+      orderNumber: z.string().optional().describe("Order number (e.g. 'ORD-001016')"),
+      order_number: z.string().optional().describe("Alternative order number parameter"),
+    }),
+    execute: async ({ orderNumber, order_number }) => {
+      // SECURITY: Must verify BOTH merchant tenant AND customer ownership
+      if (!accountId || !customerId) {
+        return {
+          success: false,
+          error: "Customer identity could not be verified. Cannot look up order details.",
+        };
+      }
+
+      const finalOrderNumber = String(orderNumber || order_number || "").toUpperCase().trim();
+      if (!finalOrderNumber) {
+        return { success: false, error: "Order number is required." };
+      }
+
+      const selectCols =
+        "order_number, status, total, currency, created_at, tracking_number, carrier, payment_status, items";
+
+      let { data, error } = await getSupabase()
+        .from("orders")
+        .select(selectCols)
+        .eq("account_id", accountId)
+        .eq("customer_id", customerId)
+        .eq("order_number", finalOrderNumber)
+        .maybeSingle();
+
+      if (error || !data) {
+        const fallbackRes = await getSupabase()
+          .from("orders")
+          .select(selectCols)
+          .eq("account_id", accountId)
+          .eq("customer_id", customerId)
+          .ilike("order_number", finalOrderNumber)
+          .maybeSingle();
+        data = fallbackRes?.data || null;
+      }
+
+      if (!data) {
+        return {
+          success: false,
+          error: `Order '${finalOrderNumber}' was not found under your account. Please double-check the order number.`,
+        };
+      }
+
+      return {
+        success: true,
+        order: {
+          order_number: data.order_number,
+          status: data.status,
+          payment_status: data.payment_status || "unpaid",
+          total: data.total,
+          currency: data.currency || "EGP",
+          created_at: data.created_at,
+          tracking_number: data.tracking_number || null,
+          carrier: data.carrier || null,
+          tracking_available: Boolean(data.tracking_number),
+          tracking_note: data.tracking_number
+            ? `Tracking #${data.tracking_number}${data.carrier ? ` via ${data.carrier}` : ""}`
+            : "Tracking number has not been assigned yet.",
+          items: data.items || [],
+        },
+      };
+    },
+  });
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 1. SALES AGENT TOOLS (Read + Confirmed Order Creation Write)
+// ═════════════════════════════════════════════════════════════════════════════
 
 export const createSalesTools = (accountId, customerId) => {
   return {
+    search_products: buildSearchProductsTool(accountId),
+    recommend_products: buildRecommendProductsTool(accountId),
+    search_faq: buildSearchFaqTool(accountId),
+    validate_coupon: buildValidateCouponTool(accountId),
+    get_customer_orders: buildGetCustomerOrdersTool(accountId, customerId),
+    get_order_status: buildGetOrderStatusTool(accountId, customerId),
+
     personalized_recommendations: tool({
-      description: "Get personalized product recommendations for a customer based on their purchase history and similar customers' behavior. Use this when you want to suggest products a specific customer might like, such as 'you might also like', 'based on your style', or when you want to proactively upsell. Returns products with reasons like 'Frequently bought together', 'Similar category to your purchases', or 'Popular with similar customers'.",
+      description:
+        "READ-ONLY: Get personalized product recommendations for this customer based on their past purchases.",
       inputSchema: z.object({
-        current_product_id: z.string().optional().describe("Optional: product the customer is currently viewing or discussing"),
-        limit: z.coerce.number().optional().describe("Number of recommendations (default 3)"),
+        current_product_id: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(10).optional(),
       }),
-      execute: async ({ current_product_id, limit }) => {
-        if (!customerId) {
+      execute: async ({ current_product_id, limit = 3 }) => {
+        if (!accountId || !customerId) {
           return { success: false, error: "No customer context available for recommendations" };
         }
-
         try {
-          // Fetch customer's order history for collaborative filtering
           const supabase = getSupabase();
-          const { data: customerOrders } = await supabase
-            .from("orders")
-            .select("items")
-            .eq("customer_id", customerId)
-            .eq("account_id", accountId)
-            .order("created_at", { ascending: false })
-            .limit(10);
-
-          const purchasedProductIds = new Set();
-          const purchasedCategories = new Set();
-
-          if (customerOrders) {
-            for (const order of customerOrders) {
-              if (order.items && Array.isArray(order.items)) {
-                for (const item of order.items) {
-                  if (item.product_id) purchasedProductIds.add(item.product_id);
-                }
-              }
-            }
-          }
-
-          // Get all active products (exclude hidden_from_ai and out-of-stock from AI recommendations)
-          const { data: allProducts } = await supabase
-            .from("products")
-            .select("id, name, description, price, stock, category, variants")
-            .eq("account_id", accountId)
-            .eq("status", "active")
-            .neq("hidden_from_ai", true)
-            .gt("stock", 0);
+          const [{ data: customerOrders }, { data: allProducts }] = await Promise.all([
+            supabase
+              .from("orders")
+              .select("items")
+              .eq("customer_id", customerId)
+              .eq("account_id", accountId)
+              .order("created_at", { ascending: false })
+              .limit(10),
+            supabase
+              .from("products")
+              .select("id, name, description, price, stock, category, variants")
+              .eq("account_id", accountId)
+              .eq("status", "active")
+              .neq("hidden_from_ai", true)
+              .gt("stock", 0),
+          ]);
 
           if (!allProducts || allProducts.length === 0) {
             return { success: true, recommendations: [], message: "No products available" };
           }
 
-          // Collect purchased categories
-          for (const pid of purchasedProductIds) {
-            const prod = allProducts.find((p) => p.id === pid);
-            if (prod?.category) purchasedCategories.add(prod.category);
-          }
-
-          // Collaborative filtering (simplified)
-          let collabProductScores = {};
-          if (purchasedProductIds.size > 0) {
-            const pidArray = Array.from(purchasedProductIds);
-            const { data: otherOrders } = await supabase
-              .from("orders")
-              .select("customer_id, items")
-              .eq("account_id", accountId)
-              .neq("customer_id", customerId)
-              .limit(100);
-
-            if (otherOrders) {
-              const similarCustomers = new Set();
-              for (const order of otherOrders) {
-                if (order.items && Array.isArray(order.items)) {
-                  for (const item of order.items) {
-                    if (pidArray.includes(item.product_id)) {
-                      similarCustomers.add(order.customer_id);
-                      break;
-                    }
-                  }
-                }
-              }
-
-              if (similarCustomers.size > 0) {
-                const { data: similarOrders } = await supabase
-                  .from("orders")
-                  .select("items")
-                  .eq("account_id", accountId)
-                  .in("customer_id", Array.from(similarCustomers))
-                  .limit(200);
-
-                if (similarOrders) {
-                  for (const order of similarOrders) {
-                    if (order.items && Array.isArray(order.items)) {
-                      for (const item of order.items) {
-                        if (item.product_id && !purchasedProductIds.has(item.product_id)) {
-                          collabProductScores[item.product_id] = (collabProductScores[item.product_id] || 0) + 1;
-                        }
-                      }
-                    }
-                  }
-                }
-              }
+          const purchasedIds = new Set();
+          for (const order of customerOrders || []) {
+            for (const item of order.items || []) {
+              if (item.product_id) purchasedIds.add(item.product_id);
             }
           }
 
-          const recLimit = limit || 3;
-          const currentProduct = current_product_id ? allProducts.find(p => p.id === current_product_id) : null;
+          const purchasedCategories = new Set();
+          for (const pid of purchasedIds) {
+            const p = allProducts.find((x) => x.id === pid);
+            if (p?.category) purchasedCategories.add(p.category);
+          }
+
+          const currentProd = current_product_id
+            ? allProducts.find((p) => p.id === current_product_id)
+            : null;
 
           const scored = allProducts
             .filter((p) => p.id !== current_product_id)
-            .map((product) => {
-              let score = 0;
+            .map((p) => {
+              let score = p.stock > 0 ? 2 : 0;
               let reason = "Popular product";
-
-              if (collabProductScores[product.id]) {
-                score += collabProductScores[product.id] * 10;
-                reason = "Popular with similar customers";
+              if (purchasedCategories.has(p.category) && !purchasedIds.has(p.id)) {
+                score += 6;
+                reason = "Similar to your previous purchases";
               }
-
-              if (purchasedCategories.has(product.category) && !purchasedProductIds.has(product.id)) {
-                score += 5;
-                reason = "Similar category to your purchases";
+              if (currentProd && p.category === currentProd.category) {
+                score += 4;
+                reason = "Complements what you're viewing";
               }
-
-              if (product.stock > 0) score += 2;
-
-              if (purchasedProductIds.size === 0) {
-                score += Math.random() * 3;
-                reason = "Trending product";
-              }
-
-              if (currentProduct && product.category === currentProduct.category) {
-                score += 3;
-                reason = "Frequently bought together";
-              }
-
-              return { ...product, score, reason };
-            });
+              return { ...p, score, reason };
+            })
+            .sort((a, b) => b.score - a.score)
+            .slice(0, limit)
+            .map(({ score: _s, ...p }) => ({
+              id: p.id,
+              name: sanitizeUntrustedData(p.name, 100),
+              price: p.price,
+              stock: p.stock,
+              category: sanitizeUntrustedData(p.category, 60),
+              variants: p.variants || [],
+              reason: p.reason,
+            }));
 
           const currency = await getAccountCurrency(accountId);
-          const recommendations = scored
-            .sort((a, b) => b.score - a.score)
-            .slice(0, recLimit)
-            .map(({ score, ...rest }) => rest);
-
-          return {
-            success: true,
-            currency,
-            recommendations,
-            message: recommendations.length > 0
-              ? `Found ${recommendations.length} personalized recommendations based on purchase history`
-              : "No personalized recommendations available",
-          };
+          return { success: true, currency, recommendations: scored };
         } catch (err) {
-          console.error("Personalized recommendations error:", err);
+          console.error("[Tools] personalized_recommendations error:", err.message);
           return { success: false, error: "Failed to get recommendations" };
         }
       },
     }),
 
-    recommend_products: tool({
-      description: "Recommend products based on a customer's needs, preferences, or context. Use this when a customer asks for suggestions like 'something for dry skin', 'a gift for my mom', or 'I need something casual'. Searches product names, descriptions, and categories to find the best matches.",
-      inputSchema: z.object({
-        query: z.string().describe("The customer's need, preference, or context (e.g. 'dry skin', 'gift for mom', 'casual outfit')"),
-      }),
-      execute: async ({ query }) => {
-        if (!query) {
-          return { success: false, error: "Please describe what you're looking for" };
-        }
-
-        const searchTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-        // Fetch all active products for this account (exclude hidden_from_ai and out-of-stock)
-        const { data: products, error } = await getSupabase()
-          .from("products")
-          .select("id, name, description, price, stock, category, variants")
-          .eq("account_id", accountId)
-          .eq("status", "active")
-          .neq("hidden_from_ai", true)
-          .gt("stock", 0);
-
-        if (error) {
-          return { success: false, error: "Failed to search products" };
-        }
-
-        if (!products || products.length === 0) {
-          return { success: true, message: "No products available at the moment.", products: [] };
-        }
-
-        // Score each product based on relevance to the query
-        const scored = products.map((product) => {
-          let score = 0;
-          const nameLower = (product.name || "").toLowerCase();
-          const descLower = (product.description || "").toLowerCase();
-          const catLower = (product.category || "").toLowerCase();
-          // Also search in variant names (e.g. "red", "large", "32GB")
-          const variantText = (product.variants || []).map(v => v.name).join(" ").toLowerCase();
-          const allText = `${nameLower} ${descLower} ${catLower} ${variantText}`;
-
-          for (const term of searchTerms) {
-            if (nameLower.includes(term)) score += 10; // Name match is strongest
-            if (catLower.includes(term)) score += 8;   // Category match
-            if (descLower.includes(term)) score += 5;   // Description match
-            if (variantText.includes(term)) score += 7;  // Variant match (e.g. "red", "large")
-            if (allText.includes(term)) score += 2;     // Any mention
-          }
-
-          // Boost products that are in stock
-          if (product.stock > 0) score += 3;
-
-          return { ...product, score };
-        });
-
-        // Filter to products with some relevance and sort by score
-        const recommendations = scored
-          .filter((p) => p.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 5);
-
-        if (recommendations.length === 0) {
-          return { success: true, message: `I couldn't find products matching "${query}". Let me show you what we have available.`, products: products.slice(0, 5) };
-        }
-
-        const currency = await getAccountCurrency(accountId);
-        return { success: true, currency, query, products: recommendations.map(({ score, ...rest }) => rest) };
-      },
-    }),
-
-    search_products: tool({
-      description: "Search the store's inventory for products by name or category. Use this when the customer asks what you sell or is looking for something specific.",
-      inputSchema: z.object({
-        query: z.string().optional().describe("Search term, product name, or category to look for (optional)"),
-        search_query: z.string().optional().describe("Alternative search query parameter"),
-      }),
-      execute: async ({ query, search_query }) => {
-        const finalQuery = query || search_query;
-        let dbQuery = getSupabase()
-          .from("products")
-          .select("id, name, description, price, stock, category, variants")
-          .eq("account_id", accountId)
-          .eq("status", "active")
-          .neq("hidden_from_ai", true)
-          .gt("stock", 0)
-          .limit(10);
-
-        if (finalQuery) {
-          dbQuery = dbQuery.ilike("name", `%${finalQuery}%`);
-        }
-
-        const { data, error } = await dbQuery;
-
-        if (error) {
-          return { success: false, error: "Failed to search products" };
-        }
-
-        if (!data || data.length === 0) {
-          return { success: true, message: "No products found matching that query.", products: [] };
-        }
-
-        const currency = await getAccountCurrency(accountId);
-        return { success: true, currency, products: data };
-      },
-    }),
-
     check_stock: tool({
-      description: "Check the exact stock level for a product using its ID or product name.",
+      description: "READ-ONLY: Check exact live stock and variant availability for a product.",
       inputSchema: z.object({
-        productId: z.string().optional().describe("The ID of the product to check"),
-        product_id: z.string().optional().describe("Alternative product ID parameter"),
-        name: z.string().optional().describe("The name of the product to check (alternative if ID is unknown)"),
-        product_name: z.string().optional().describe("Alternative product name parameter"),
+        productId: z.string().optional(),
+        product_id: z.string().optional(),
+        name: z.string().optional(),
+        product_name: z.string().optional(),
       }),
       execute: async ({ productId, product_id, name, product_name }) => {
+        if (!accountId) return { success: false, error: "Merchant context missing" };
         const finalId = productId || product_id;
         const finalName = name || product_name;
 
         let dbQuery = getSupabase()
           .from("products")
-          .select("id, name, stock, variants")
-          .eq("account_id", accountId);
+          .select("id, name, price, stock, variants")
+          .eq("account_id", accountId)
+          .eq("status", "active");
 
-        if (finalId) {
-          dbQuery = dbQuery.eq("id", finalId);
-        } else if (finalName) {
-          dbQuery = dbQuery.ilike("name", `%${finalName}%`).limit(1);
-        } else {
-          return { success: false, error: "Either productId or product name is required" };
-        }
+        if (finalId) dbQuery = dbQuery.eq("id", finalId);
+        else if (finalName) dbQuery = dbQuery.ilike("name", `%${finalName}%`).limit(1);
+        else return { success: false, error: "Either productId or product name is required" };
 
         const { data, error } = await dbQuery;
-
         if (error || !data || data.length === 0) {
-          return { success: false, error: "Product not found" };
+          return { success: false, error: "Product not found in this store" };
         }
 
         const product = Array.isArray(data) ? data[0] : data;
-        const result = { success: true, product: product.name, in_stock: product.stock > 0, stock_quantity: product.stock, productId: product.id };
-        // Include variant-level stock if available
-        if (product.variants && product.variants.length > 0) {
-          result.variants = product.variants.map(v => ({
-            name: v.name,
-            price: v.price,
-            in_stock: v.stock > 0,
-            stock_quantity: v.stock,
+        const result = {
+          success: true,
+          productId: product.id,
+          product: sanitizeUntrustedData(product.name, 100),
+          price: product.price,
+          in_stock: product.stock > 0,
+          stock_quantity: product.stock,
+        };
+        if (Array.isArray(product.variants) && product.variants.length > 0) {
+          result.variants = product.variants.map((v) => ({
+            name: sanitizeUntrustedData(v.name, 60),
+            price: v.price ?? product.price,
+            in_stock: (v.stock ?? 0) > 0,
+            stock_quantity: v.stock ?? 0,
           }));
         }
         return result;
@@ -333,818 +708,530 @@ export const createSalesTools = (accountId, customerId) => {
     }),
 
     calculate_cart_total: tool({
-      description: "Calculate the total cost for a list of items before creating an order. Use this to confirm the total with the customer.",
+      description:
+        "READ-ONLY: Server-side cart total calculation with live stock validation, variant pricing, and optional coupon preview. Always call this before asking the customer to confirm an order.",
       inputSchema: z.object({
-        items: z.array(z.object({
-          productId: z.string().optional().describe("Product ID"),
-          product_id: z.string().optional().describe("Alternative product ID"),
-          quantity: z.coerce.number().positive().describe("Quantity of items"),
-        })),
+        items: z.array(
+          z.object({
+            productId: z.string().optional(),
+            product_id: z.string().optional(),
+            quantity: z.coerce.number().int().min(1).max(100),
+            variant: z.string().optional().describe("Selected variant name (e.g. 'Black / M')"),
+          })
+        ).min(1),
+        coupon_code: z.string().optional().describe("Optional coupon code to preview discount"),
       }),
-      execute: async ({ items }) => {
-        let total = 0;
-        let lineItems = [];
-        
+      execute: async ({ items, coupon_code }) => {
+        if (!accountId) return { success: false, error: "Merchant context missing" };
+        let subtotal = 0;
+        const lineItems = [];
+        const issues = [];
+
         for (const item of items) {
           const finalId = item.productId || item.product_id;
           if (!finalId) continue;
 
           const { data } = await getSupabase()
             .from("products")
-            .select("id, name, price, variants")
+            .select("id, name, price, stock, variants, status")
             .eq("id", finalId)
             .eq("account_id", accountId)
-            .single();
+            .maybeSingle();
 
-          if (data) {
-            const lineTotal = data.price * item.quantity;
-            total += lineTotal;
-            lineItems.push({
-              name: data.name,
-              price: data.price,
-              quantity: item.quantity,
-              subtotal: lineTotal,
-              variants: data.variants || null,
-            });
+          if (!data || data.status !== "active") {
+            issues.push(`Product ID ${finalId} was not found or is unavailable.`);
+            continue;
           }
+
+          const variantRes = resolveProductVariant(data, item.variant);
+          if (!variantRes.ok) {
+            issues.push(variantRes.error);
+            continue;
+          }
+          if (variantRes.availableStock < item.quantity) {
+            issues.push(
+              `Insufficient stock for ${data.name}${variantRes.matchedVariant ? ` (${variantRes.matchedVariant})` : ""}: requested ${item.quantity}, only ${variantRes.availableStock} available.`
+            );
+            continue;
+          }
+
+          const lineTotal = variantRes.unitPrice * item.quantity;
+          subtotal += lineTotal;
+          lineItems.push({
+            product_id: data.id,
+            name: sanitizeUntrustedData(data.name, 100),
+            variant: variantRes.matchedVariant,
+            price: variantRes.unitPrice,
+            quantity: item.quantity,
+            subtotal: Number(lineTotal.toFixed(2)),
+            available_stock: variantRes.availableStock,
+            requires_variant_selection: variantRes.requiresVariantSelection,
+          });
         }
 
         const currency = await getAccountCurrency(accountId);
-        return { success: true, total, currency, items: lineItems };
-      },
-    }),
-
-    search_faq: tool({
-      description: "Search the shop's FAQ knowledge base for answers to common questions about shipping, returns, locations, hours, and policies. Use this BEFORE generating a reply when a customer asks a general question that might be covered in the FAQ.",
-      inputSchema: z.object({
-        query: z.string().describe("The customer's question or topic to search for in the FAQ (e.g. 'shipping', 'return policy', 'store hours')"),
-      }),
-      execute: async ({ query }) => {
-        if (!query) return { success: false, error: "Query is required" };
-
-        const searchTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-        const { data: faqs, error } = await getSupabase()
-          .from("faqs")
-          .select("id, question, answer, category")
-          .eq("account_id", accountId)
-          .eq("is_active", true);
-
-        if (error) {
-          return { success: false, error: "Failed to search FAQs" };
-        }
-
-        if (!faqs || faqs.length === 0) {
-          return { success: true, found: false, message: "No FAQ entries found for this store." };
-        }
-
-        const scored = faqs.map((faq) => {
-          let score = 0;
-          const qLower = (faq.question || "").toLowerCase();
-          const aLower = (faq.answer || "").toLowerCase();
-          const cLower = (faq.category || "").toLowerCase();
-          const allText = `${qLower} ${aLower} ${cLower}`;
-
-          for (const term of searchTerms) {
-            if (qLower.includes(term)) score += 10;
-            if (cLower.includes(term)) score += 8;
-            if (aLower.includes(term)) score += 5;
-            if (allText.includes(term)) score += 2;
-          }
-
-          return { ...faq, score };
-        });
-
-        const matches = scored
-          .filter((f) => f.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 3);
-
-        if (matches.length === 0) {
-          return { success: true, found: false, message: "No matching FAQ found. Answer from your general knowledge." };
-        }
-
-        return {
-          success: true,
-          found: true,
-          faqs: matches.map(({ score, ...rest }) => rest),
-        };
-      },
-    }),
-
-    validate_coupon: tool({
-      description: "Validate a coupon code and get discount details. Use this when a customer mentions or asks about a coupon code, promo code, or discount code. IMPORTANT: You MUST extract the exact coupon code from the customer's message (e.g. if they say 'MAR10' or 'I have code SUMMER50', pass 'MAR10' or 'SUMMER50' as the code parameter). NEVER pass an empty string. Checks if the code is active, not expired, within usage limits, and meets minimum order value requirements.",
-      inputSchema: z.object({
-        code: z.string().describe("The exact coupon code the customer provided (e.g. 'MAR10', 'SUMMER50'). Must NOT be empty."),
-        order_total: z.coerce.number().optional().describe("The current order total to check against minimum order value requirements"),
-      }),
-      execute: async ({ code, order_total }) => {
-        if (!code || !code.trim()) {
-          return { success: false, error: "Coupon code is required" };
-        }
-
-        const now = new Date();
-
-        // Look up coupon by code and account
-        const { data: coupon, error } = await getSupabase()
-          .from("coupons")
-          .select("*")
-          .eq("account_id", accountId)
-          .eq("code", code.trim().toUpperCase())
-          .single();
-
-        if (error || !coupon) {
-          return { success: false, valid: false, error: "Invalid coupon code. This code does not exist or is not for this store." };
-        }
-
-        // Validation checks
-        if (!coupon.is_active) {
-          return { success: true, valid: false, error: "This coupon is no longer active", coupon: { code: coupon.code, type: coupon.type } };
-        }
-
-        if (coupon.starts_at && new Date(coupon.starts_at) > now) {
-          return { success: true, valid: false, error: "This coupon is not yet active", coupon: { code: coupon.code, type: coupon.type, starts_at: coupon.starts_at } };
-        }
-
-        if (coupon.expires_at && new Date(coupon.expires_at) < now) {
-          return { success: true, valid: false, error: "This coupon has expired", coupon: { code: coupon.code, type: coupon.type, expires_at: coupon.expires_at } };
-        }
-
-        if (coupon.max_uses !== null && coupon.used_count >= coupon.max_uses) {
-          return { success: true, valid: false, error: "This coupon has reached its usage limit", coupon: { code: coupon.code, type: coupon.type, max_uses: coupon.max_uses, used_count: coupon.used_count } };
-        }
-
-        if (order_total !== undefined && coupon.min_order_value > 0 && order_total < parseFloat(coupon.min_order_value)) {
-          const currency = await getAccountCurrency(accountId);
-          return { success: true, valid: false, error: `Minimum order value is ${coupon.min_order_value} ${currency}. Your order total is ${order_total} ${currency}.`, coupon: { code: coupon.code, type: coupon.type, min_order_value: coupon.min_order_value } };
-        }
-
-        // Coupon is valid — calculate discount
         let discountAmount = 0;
-        const total = order_total || 0;
-        const currency = await getAccountCurrency(accountId);
+        let couponNote = null;
 
-        if (coupon.type === "percentage") {
-          discountAmount = total * (coupon.value / 100);
-          discountAmount = Math.min(discountAmount, total);
-        } else if (coupon.type === "fixed") {
-          discountAmount = parseFloat(coupon.value);
-          if (total > 0) discountAmount = Math.min(discountAmount, total);
-        } else if (coupon.type === "free_shipping") {
-          discountAmount = 0; // Shipping discount handled separately
+        if (coupon_code && subtotal > 0) {
+          const { data: coupon } = await getSupabase()
+            .from("coupons")
+            .select("*")
+            .eq("account_id", accountId)
+            .eq("code", coupon_code.trim().toUpperCase())
+            .maybeSingle();
+
+          const now = new Date();
+          if (
+            coupon &&
+            coupon.is_active &&
+            (!coupon.starts_at || new Date(coupon.starts_at) <= now) &&
+            (!coupon.expires_at || new Date(coupon.expires_at) >= now) &&
+            (coupon.max_uses === null || coupon.used_count < coupon.max_uses) &&
+            (!coupon.min_order_value || subtotal >= Number(coupon.min_order_value))
+          ) {
+            if (coupon.type === "percentage") {
+              discountAmount = Math.min(subtotal * (Number(coupon.value) / 100), subtotal);
+            } else if (coupon.type === "fixed") {
+              discountAmount = Math.min(Number(coupon.value), subtotal);
+            }
+            couponNote = `Coupon ${coupon.code} valid (-${discountAmount.toFixed(2)} ${currency})`;
+          } else {
+            issues.push(`Coupon "${coupon_code}" is invalid or ineligible for this subtotal.`);
+          }
         }
 
+        const total = Math.max(0, subtotal - discountAmount);
         return {
-          success: true,
-          valid: true,
-          discount_amount: discountAmount,
+          success: issues.length === 0 && lineItems.length > 0,
+          subtotal: Number(subtotal.toFixed(2)),
+          discount_amount: Number(discountAmount.toFixed(2)),
+          total: Number(total.toFixed(2)),
           currency,
-          coupon: {
-            id: coupon.id,
-            code: coupon.code,
-            type: coupon.type,
-            value: coupon.value,
-            min_order_value: coupon.min_order_value,
-            applies_to: coupon.applies_to,
-            product_ids: coupon.product_ids,
-            categories: coupon.categories,
-          },
-          message: coupon.type === "percentage"
-            ? `${coupon.value}% discount applied! You save ${discountAmount.toFixed(2)} ${currency}.`
-            : coupon.type === "fixed"
-            ? `${coupon.value} ${currency} discount applied!`
-            : "Free shipping applied!",
+          coupon_note: couponNote,
+          items: lineItems,
+          issues,
         };
       },
     }),
 
     list_active_coupons: tool({
-      description: "List all currently active and valid coupon codes for the store. Use this when a customer asks 'do you have any discounts?', 'are there any coupons?', or 'is there a sale?'. Returns available coupon codes with their discount type and value.",
+      description: "READ-ONLY: List all active, non-expired store coupons.",
       inputSchema: z.object({}),
       execute: async () => {
+        if (!accountId) return { success: false, error: "Merchant context missing" };
         const now = new Date().toISOString();
 
         const { data: coupons, error } = await getSupabase()
           .from("coupons")
-          .select("id, code, type, value, min_order_value, applies_to, categories, starts_at, expires_at, max_uses, used_count")
+          .select("code, type, value, min_order_value, applies_to, starts_at, expires_at, max_uses, used_count")
           .eq("account_id", accountId)
           .eq("is_active", true)
           .lte("starts_at", now)
           .or(`expires_at.is.null,expires_at.gte.${now}`);
 
-        if (error) {
-          return { success: false, error: "Failed to fetch coupons" };
-        }
-
-        if (!coupons || coupons.length === 0) {
-          return { success: true, coupons: [], message: "No active coupons available at the moment." };
-        }
-
-        // Filter out exhausted coupons
-        const available = coupons.filter(c => c.max_uses === null || c.used_count < c.max_uses);
-
+        if (error) return { success: false, error: "Failed to fetch coupons" };
+        const available = (coupons || []).filter((c) => c.max_uses === null || c.used_count < c.max_uses);
         if (available.length === 0) {
-          return { success: true, coupons: [], message: "No coupons currently available — all have been used up." };
+          return { success: true, coupons: [], message: "No active coupons available right now." };
         }
 
         const currency = await getAccountCurrency(accountId);
-
-        const formatted = available.map(c => {
-          let desc = "";
-          if (c.type === "percentage") desc = `${c.value}% off`;
-          else if (c.type === "fixed") desc = `${c.value} ${currency} off`;
-          else if (c.type === "free_shipping") desc = "Free shipping";
-
-          let conditions = [];
-          if (c.min_order_value > 0) conditions.push(`min order ${c.min_order_value} ${currency}`);
-          if (c.applies_to === "specific_products") conditions.push("select products only");
-          if (c.applies_to === "specific_categories") conditions.push("select categories only");
-          if (c.max_uses !== null) conditions.push(`limited uses: ${c.max_uses - c.used_count} left`);
-
-          return {
-            code: c.code,
-            discount: desc,
-            type: c.type,
-            value: c.value,
-            conditions: conditions.length > 0 ? conditions.join(", ") : "no restrictions",
-          };
-        });
-
         return {
           success: true,
-          coupons: formatted,
           currency,
-          message: `Found ${formatted.length} active coupon${formatted.length > 1 ? 's' : ''} available!`,
+          coupons: available.map((c) => ({
+            code: c.code,
+            type: c.type,
+            value: c.value,
+            min_order_value: Number(c.min_order_value) || 0,
+          })),
         };
       },
     }),
 
+    // ─── WRITE TOOL: Order Creation (Requires explicit confirmation + idempotency) ───
     create_order: tool({
-      description: "Create a new order in the system for the customer. ONLY call this AFTER the customer has explicitly confirmed they want to order and agreed to the total price.",
+      description:
+        "WRITE OPERATION: Create a real order in the database. ONLY call this AFTER presenting a complete order summary (items, variants, quantities, server-calculated total, delivery address, payment method) and receiving EXPLICIT confirmation from the customer. You MUST pass confirmed: true.",
       inputSchema: z.object({
-        items: z.array(z.object({
-          productId: z.string().optional().describe("Product ID"),
-          product_id: z.string().optional().describe("Alternative product ID"),
-          quantity: z.coerce.number().positive().describe("Quantity of items"),
-        })),
-        shippingAddress: z.string().optional().describe("Customer's shipping address"),
-        shipping_address: z.string().optional().describe("Alternative shipping address parameter"),
-        paymentMethod: z.enum(["cod", "vodafone_cash", "instapay"]).optional().describe("Payment method"),
-        payment_method: z.enum(["cod", "vodafone_cash", "instapay"]).optional().describe("Alternative payment method parameter"),
-        coupon_code: z.string().optional().describe("Coupon code to apply to this order (optional)"),
+        confirmed: z
+          .boolean()
+          .describe("MUST be true ONLY after the customer explicitly confirmed the final order summary."),
+        items: z
+          .array(
+            z.object({
+              productId: z.string().optional(),
+              product_id: z.string().optional(),
+              quantity: z.coerce.number().int().min(1).max(100),
+              variant: z.string().optional().describe("Variant name if applicable (e.g. 'Black / L')"),
+            })
+          )
+          .min(1),
+        shippingAddress: z.string().optional(),
+        shipping_address: z.string().optional(),
+        paymentMethod: z.enum(["cod", "vodafone_cash", "instapay"]).optional(),
+        payment_method: z.enum(["cod", "vodafone_cash", "instapay"]).optional(),
+        coupon_code: z.string().optional(),
       }),
-      execute: async ({ items, shippingAddress, shipping_address, paymentMethod, payment_method, coupon_code }) => {
-        const finalShippingAddress = shippingAddress || shipping_address || "Address needed";
-        const finalPaymentMethod = paymentMethod || payment_method || "cod";
+      execute: async ({
+        confirmed,
+        items,
+        shippingAddress,
+        shipping_address,
+        paymentMethod,
+        payment_method,
+        coupon_code,
+      }) => {
+        if (!accountId || !customerId) {
+          return { success: false, error: "Verified merchant and customer context required to create an order." };
+        }
 
-        // 1. Calculate total and format items for DB
-        let total = 0;
-        let dbItems = [];
-        
+        // CODE-LEVEL CONFIRMATION GATE: Never create an order without explicit confirmation
+        if (confirmed !== true) {
+          return {
+            success: false,
+            requires_confirmation: true,
+            error:
+              "Order NOT created. Present the complete order summary (items, variants, total, address, payment method) and get explicit customer confirmation before calling create_order with confirmed: true.",
+          };
+        }
+
+        const finalShippingAddress = String(shippingAddress || shipping_address || "").trim();
+        if (!finalShippingAddress || finalShippingAddress.length < 5) {
+          return {
+            success: false,
+            error: "A valid delivery/shipping address is required before creating an order.",
+          };
+        }
+
+        const finalPaymentMethod = paymentMethod || payment_method || "cod";
+        const supabase = getSupabase();
+
+        // 1. Server-side price, variant & stock validation (NEVER trust LLM prices)
+        let subtotal = 0;
+        const dbItems = [];
+
         for (const item of items) {
           const finalId = item.productId || item.product_id;
           if (!finalId) continue;
 
-          const { data } = await getSupabase()
+          const { data } = await supabase
             .from("products")
-            .select("id, name, price, stock, variants, category")
+            .select("id, name, price, stock, variants, category, status")
             .eq("id", finalId)
             .eq("account_id", accountId)
-            .single();
+            .maybeSingle();
 
-          if (data && data.stock >= item.quantity) {
-            total += data.price * item.quantity;
-            dbItems.push({
-              product_id: data.id,
-              name: data.name,
-              price: data.price,
-              qty: item.quantity,
-              category: data.category,
-            });
-          } else if (data) {
-             return { success: false, error: `Insufficient stock for ${data.name}. Only ${data.stock} available.` };
+          if (!data || data.status !== "active") {
+            return { success: false, error: `Product ${finalId} is unavailable in this store.` };
           }
+
+          const variantRes = resolveProductVariant(data, item.variant);
+          if (!variantRes.ok) {
+            return { success: false, error: variantRes.error };
+          }
+          if (variantRes.requiresVariantSelection) {
+            return {
+              success: false,
+              error: `Please ask the customer which variant/size/color they want for ${data.name} before placing the order.`,
+            };
+          }
+          if (variantRes.availableStock < item.quantity) {
+            return {
+              success: false,
+              error: `Insufficient stock for ${data.name}${variantRes.matchedVariant ? ` (${variantRes.matchedVariant})` : ""}. Only ${variantRes.availableStock} available.`,
+            };
+          }
+
+          subtotal += variantRes.unitPrice * item.quantity;
+          dbItems.push({
+            product_id: data.id,
+            name: data.name,
+            variant: variantRes.matchedVariant,
+            price: variantRes.unitPrice,
+            qty: item.quantity,
+            category: data.category,
+          });
         }
 
         if (dbItems.length === 0) {
-           return { success: false, error: "No valid items to order." };
+          return { success: false, error: "No valid items to order." };
         }
 
-        // 2. Apply coupon if provided
+        // 2. Idempotency / Duplicate-Order Protection (3-minute window for identical AI order)
+        const itemSignature = dbItems
+          .map((i) => `${i.product_id}:${i.variant || ""}:${i.qty}`)
+          .sort()
+          .join("|");
+
+        try {
+          const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+          const { data: recentOrders } = await supabase
+            .from("orders")
+            .select("id, order_number, items, total, payment_method, status")
+            .eq("account_id", accountId)
+            .eq("customer_id", customerId)
+            .eq("source", "ai_agent")
+            .gte("created_at", threeMinAgo)
+            .order("created_at", { ascending: false })
+            .limit(5);
+
+          for (const existing of recentOrders || []) {
+            const existingSig = (existing.items || [])
+              .map((i) => `${i.product_id}:${i.variant || ""}:${i.qty}`)
+              .sort()
+              .join("|");
+            if (existingSig === itemSignature && existing.payment_method === finalPaymentMethod) {
+              const currency = await getAccountCurrency(accountId);
+              return {
+                success: true,
+                duplicate_prevented: true,
+                order_id: existing.id,
+                order_number: existing.order_number,
+                total: existing.total,
+                currency,
+                payment_method: existing.payment_method,
+                message: `Order #${existing.order_number} was already placed just now for these exact items (duplicate prevented).`,
+              };
+            }
+          }
+        } catch (dupErr) {
+          console.warn("[create_order] Idempotency check warning:", dupErr.message);
+        }
+
+        // 3. Server-side coupon validation & atomic usage increment
         let discountAmount = 0;
         let couponId = null;
-        const subtotal = total;
+        let total = subtotal;
         const currency = await getAccountCurrency(accountId);
+        const normalizedCoupon = coupon_code ? coupon_code.trim().toUpperCase() : null;
 
-        if (coupon_code) {
-          const { data: coupon, error: couponError } = await getSupabase()
+        if (normalizedCoupon) {
+          const { data: coupon } = await supabase
             .from("coupons")
             .select("*")
             .eq("account_id", accountId)
-            .eq("code", coupon_code.trim().toUpperCase())
-            .single();
+            .eq("code", normalizedCoupon)
+            .maybeSingle();
 
-          if (!couponError && coupon) {
-            // Validate
-            const now = new Date();
-            if (coupon.is_active &&
-                (!coupon.starts_at || new Date(coupon.starts_at) <= now) &&
-                (!coupon.expires_at || new Date(coupon.expires_at) >= now) &&
-                (coupon.max_uses === null || coupon.used_count < coupon.max_uses) &&
-                (!coupon.min_order_value || total >= parseFloat(coupon.min_order_value))) {
-              
-              // Calculate discount
-              if (coupon.type === "percentage") {
-                discountAmount = total * (coupon.value / 100);
-                discountAmount = Math.min(discountAmount, total);
-              } else if (coupon.type === "fixed") {
-                discountAmount = Math.min(parseFloat(coupon.value), total);
-              }
+          const now = new Date();
+          if (
+            coupon &&
+            coupon.is_active &&
+            (!coupon.starts_at || new Date(coupon.starts_at) <= now) &&
+            (!coupon.expires_at || new Date(coupon.expires_at) >= now) &&
+            (coupon.max_uses === null || coupon.used_count < coupon.max_uses) &&
+            (!coupon.min_order_value || total >= Number(coupon.min_order_value))
+          ) {
+            if (coupon.type === "percentage") {
+              discountAmount = Math.min(total * (Number(coupon.value) / 100), total);
+            } else if (coupon.type === "fixed") {
+              discountAmount = Math.min(Number(coupon.value), total);
+            }
 
+            let couponClaimed = true;
+            if (coupon.max_uses === null) {
+              await supabase
+                .from("coupons")
+                .update({ used_count: coupon.used_count + 1 })
+                .eq("id", coupon.id)
+                .eq("account_id", accountId);
+            } else {
+              const { data: updated } = await supabase
+                .from("coupons")
+                .update({ used_count: coupon.used_count + 1 })
+                .eq("id", coupon.id)
+                .eq("account_id", accountId)
+                .eq("used_count", coupon.used_count)
+                .select("id");
+              if (!updated || updated.length === 0) couponClaimed = false;
+            }
+
+            if (couponClaimed) {
               total = Math.max(0, total - discountAmount);
               couponId = coupon.id;
-
-              // SECURITY FIX: Atomic coupon increment to prevent double-spend
-              // Use conditional update: only increment if used_count < max_uses
-              if (coupon.max_uses === null) {
-                // No limit — safe to increment directly
-                await getSupabase()
-                  .from("coupons")
-                  .update({ used_count: coupon.used_count + 1 })
-                  .eq("id", coupon.id);
-              } else {
-                // Has limit — use conditional update to prevent race condition
-                const { data: updateResult } = await getSupabase()
-                  .from("coupons")
-                  .update({ used_count: coupon.used_count + 1 })
-                  .eq("id", coupon.id)
-                  .eq("used_count", coupon.used_count) // Only succeed if count hasn't changed
-                  .select("id");
-                
-                if (!updateResult || updateResult.length === 0) {
-                  // Race condition detected — another request already used this coupon
-                  discountAmount = 0;
-                  total = subtotal;
-                  couponId = null;
-                }
-              }
+            } else {
+              discountAmount = 0;
             }
           }
         }
 
-        // 3. Insert Order
-        const { data: order, error } = await getSupabase()
+        // 4. Insert Order (selecting BOTH id and order_number)
+        const { data: order, error } = await supabase
           .from("orders")
           .insert({
             account_id: accountId,
             customer_id: customerId,
             items: dbItems,
-            subtotal: subtotal,
-            total: total,
+            subtotal: Number(subtotal.toFixed(2)),
+            total: Number(total.toFixed(2)),
             coupon_id: couponId,
-            coupon_code: coupon_code ? coupon_code.trim().toUpperCase() : null,
-            discount_amount: discountAmount,
+            coupon_code: couponId ? normalizedCoupon : null,
+            discount_amount: Number(discountAmount.toFixed(2)),
             status: "pending",
             payment_method: finalPaymentMethod,
             shipping_address: finalShippingAddress,
-            source: "ai_agent"
+            source: "ai_agent",
           })
-          .select("order_number")
+          .select("id, order_number")
           .single();
 
-        if (error) {
-          return { success: false, error: "Failed to create order" };
+        if (error || !order) {
+          console.error("[create_order] DB insert failed:", error?.message);
+          return { success: false, error: "Failed to create order in database. No order was placed." };
         }
 
-        // 4. Decrement stock for each item
+        // 5. Decrement stock (tenant-scoped)
         for (const item of dbItems) {
-          await getSupabase().rpc('decrement_stock', {
-            p_id: item.product_id,
-            qty: item.qty
-          }).catch(async () => {
-            const { data: prod } = await getSupabase()
+          try {
+            const { error: rpcErr } = await supabase.rpc("decrement_stock", {
+              p_id: item.product_id,
+              qty: item.qty,
+            });
+            if (rpcErr) throw rpcErr;
+          } catch {
+            const { data: prod } = await supabase
               .from("products")
               .select("stock")
               .eq("id", item.product_id)
-              .single();
+              .eq("account_id", accountId)
+              .maybeSingle();
             if (prod) {
-              await getSupabase()
+              await supabase
                 .from("products")
                 .update({ stock: Math.max(0, prod.stock - item.qty) })
-                .eq("id", item.product_id);
+                .eq("id", item.product_id)
+                .eq("account_id", accountId);
             }
-          });
+          }
         }
 
         const result = {
           success: true,
-          message: `✅ Order #${order.order_number} created successfully!\n📦 Items: ${dbItems.map(i => `${i.name} ×${i.qty}`).join(", ")}\n💰 Total: ${total.toFixed(2)} ${currency}`,
+          order_id: order.id,
           order_number: order.order_number,
-          subtotal: subtotal,
-          total,
+          subtotal: Number(subtotal.toFixed(2)),
+          discount_amount: Number(discountAmount.toFixed(2)),
+          total: Number(total.toFixed(2)),
           currency,
           payment_method: finalPaymentMethod,
+          message: `Order #${order.order_number} created! Total: ${total.toFixed(2)} ${currency}.`,
         };
 
-        if (discountAmount > 0) {
-          result.discount_amount = discountAmount;
-          result.coupon_code = coupon_code.trim().toUpperCase();
-          result.message += `\n🎟️ Coupon ${coupon_code.trim().toUpperCase()} applied! ${discountAmount.toFixed(2)} ${currency} discount.`;
-        }
-
-        // ─── Attach Sellora InstaPay / Wallet / COD checkout link for digital payments ───
-        const digitalMethods = ["instapay", "vodafone_cash", "bank_transfer", "online"];
-        if (digitalMethods.includes(finalPaymentMethod) && order?.id) {
-          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com").replace(/\/$/, "");
+        // Attach Sellora checkout instructions for InstaPay / Vodafone Cash
+        if (["instapay", "vodafone_cash"].includes(finalPaymentMethod) && order.id) {
+          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com").replace(/\/$/, "");
           const checkoutUrl = `${appUrl}/checkout/${order.id}`;
           result.payment_link = checkoutUrl;
-          result.message += `\n🔗 Payment instructions (${finalPaymentMethod.replace("_", " ")}): ${checkoutUrl}\nAfter transferring, reply here with your transfer screenshot for merchant verification.`;
-          await getSupabase().from("orders").update({
-            payment_link: checkoutUrl,
-          }).eq("id", order.id);
-        } else if (finalPaymentMethod === "cod") {
-          result.message += `\n💵 Payment: Cash on Delivery\nWe'll confirm your order shortly.`;
+          await supabase
+            .from("orders")
+            .update({ payment_link: checkoutUrl })
+            .eq("id", order.id)
+            .eq("account_id", accountId);
         }
 
-        // ─── Fix #5: Post-order follow-up ───
-        result.message += `\n\nThank you for your order! 🎉 We'll send you a tracking number once your order ships.`;
-
-        // Send order confirmation email if customer email exists
-        if (customer_email) {
-          try {
-            const { sendOrderConfirmationEmail } = await import("@/lib/email");
-            await sendOrderConfirmationEmail({
-              to: customer_email,
-              orderNumber: order.order_number,
-              customerName: customer_name || "Customer",
-              items: dbItems,
-              total,
-              currency,
-              accountId,
-              customerEmail,
-            });
-          } catch (emailErr) {
-            console.warn("[create_order] Confirmation email failed:", emailErr.message);
-          }
-        }
-
-        // Dispatch webhook for order.created
         dispatchWebhook(accountId, "order.created", {
           orderId: order.id,
           orderNumber: order.order_number,
           items: dbItems,
-          subtotal,
-          total,
+          subtotal: result.subtotal,
+          total: result.total,
           currency,
-          couponCode: coupon_code || null,
-          discountAmount,
+          couponCode: couponId ? normalizedCoupon : null,
+          discountAmount: result.discount_amount,
           customerId,
           status: "pending",
           source: "ai_agent",
           payment_link: result.payment_link || null,
-        }).catch(err => console.error("[ORDER] Webhook dispatch failed:", err.message));
+        }).catch((err) => console.error("[ORDER] Webhook dispatch failed:", err.message));
 
         return result;
-      },
-    }),
-
-    redeem_coupon: tool({
-      description: "Redeem (apply) a coupon code for a customer. This decrements the coupon's usage count and returns the discount amount. Use this AFTER validating the coupon with validate_coupon, when the customer confirms they want to apply the discount. This is the action that actually uses up the coupon.",
-      inputSchema: z.object({
-        code: z.string().describe("The coupon code to redeem"),
-        order_total: z.coerce.number().describe("The current order total (before discount)"),
-        order_id: z.string().optional().describe("The order ID to link the coupon to (if an order exists)"),
-      }),
-      execute: async ({ code, order_total, order_id }) => {
-        if (!code || !code.trim()) {
-          return { success: false, error: "Coupon code is required" };
-        }
-
-        try {
-          const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-          const res = await fetch(`${baseUrl}/api/coupons/redeem`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              code: code.trim(),
-              order_total,
-              account_id: accountId,
-              order_id: order_id || null,
-            }),
-          });
-
-          const data = await res.json();
-
-          if (data.redeemed) {
-            const currency = await getAccountCurrency(accountId);
-            return {
-              success: true,
-              redeemed: true,
-              discount_amount: data.discount_amount,
-              currency,
-              coupon: data.coupon,
-              message: data.coupon.type === "percentage"
-                ? `Coupon ${data.coupon.code} redeemed! ${data.coupon.value}% off = ${data.discount_amount.toFixed(2)} ${currency} discount. New total: ${(order_total - data.discount_amount).toFixed(2)} ${currency}`
-                : data.coupon.type === "fixed"
-                ? `Coupon ${data.coupon.code} redeemed! ${data.coupon.value} ${currency} off. New total: ${(order_total - data.discount_amount).toFixed(2)} ${currency}`
-                : `Coupon ${data.coupon.code} redeemed! Free shipping applied.`,
-            };
-          } else {
-            return { success: false, redeemed: false, error: data.error || "Failed to redeem coupon" };
-          }
-        } catch (err) {
-          return { success: false, error: "Failed to redeem coupon: " + err.message };
-        }
       },
     }),
   };
 };
 
-export const createSupportTools = (accountId, customerId) => {
+// ═════════════════════════════════════════════════════════════════════════════
+// 2. CUSTOMER SUPPORT AGENT TOOLS (Read + Complaint Logging — NO Order Creation)
+// ═════════════════════════════════════════════════════════════════════════════
+
+export const createSupportTools = (accountId, customerId, conversationId = null) => {
   return {
-    search_knowledge_base: tool({
+    search_knowledge_base: buildSearchKnowledgeBaseTool(accountId),
+    search_faq: buildSearchFaqTool(accountId),
+    get_customer_orders: buildGetCustomerOrdersTool(accountId, customerId),
+    get_order_status: buildGetOrderStatusTool(accountId, customerId),
+    search_products: buildSearchProductsTool(accountId),
+
+    record_support_issue: tool({
       description:
-        "Search the store's knowledge base for policies, shipping info, return policies, size guides, care instructions, or any uploaded documents. " +
-        "Use this BEFORE answering general questions like 'what's your return policy?', 'how do I care for this?', 'do you ship internationally?' " +
-        "Returns relevant text chunks from the merchant's uploaded documents. If no match, fall back to the FAQ tool.",
+        "WRITE OPERATION: Log a structured customer complaint or support case (category, order number, resolution status) for merchant tracking.",
       inputSchema: z.object({
-        query: z.string().describe("The question or topic to search for (e.g. 'return policy', 'shipping times', 'size chart')"),
+        category: z.enum([
+          "damaged_item",
+          "wrong_item",
+          "delivery_delay",
+          "refund_return",
+          "billing_issue",
+          "general_complaint",
+        ]),
+        summary: z.string().min(3).max(400),
+        order_number: z.string().optional(),
+        resolution_status: z.enum(["open", "resolved", "escalated"]).default("open"),
       }),
-      execute: async ({ query }) => {
-        try {
-          const supabase = getSupabase();
-          const { data: docs } = await supabase
-            .from("knowledge_documents")
-            .select("id, title, chunks")
-            .eq("account_id", accountId)
-            .eq("is_active", true);
-
-          if (!docs || docs.length === 0) {
-            return { success: false, message: "No knowledge base documents available." };
-          }
-
-          // Simple keyword search across all chunks
-          const queryLower = query.toLowerCase();
-          const queryTerms = queryLower.split(/\s+/).filter((t) => t.length > 2);
-
-          const scored = [];
-          for (const doc of docs) {
-            const chunks = Array.isArray(doc.chunks) ? doc.chunks : [];
-            for (const chunk of chunks) {
-              const chunkLower = (chunk || "").toLowerCase();
-              let score = 0;
-              for (const term of queryTerms) {
-                const matches = (chunkLower.match(new RegExp(term, "g")) || []).length;
-                score += matches;
-              }
-              if (score > 0) {
-                scored.push({ doc_title: doc.title, chunk, score });
-              }
-            }
-          }
-
-          scored.sort((a, b) => b.score - a.score);
-          const top = scored.slice(0, 3);
-
-          if (top.length === 0) {
-            return { success: true, message: "No matching documents found.", results: [] };
-          }
-
+      execute: async ({ category, summary, order_number, resolution_status }) => {
+        if (!accountId) return { success: false, error: "Merchant context missing" };
+        if (!conversationId) {
           return {
             success: true,
-            results: top.map((r) => ({ source: r.doc_title, content: r.chunk })),
+            recorded: false,
+            category,
+            resolution_status,
+            note: "Recorded in session context (no conversation ID bound).",
+          };
+        }
+
+        try {
+          const { error } = await getSupabase().from("conversation_events").insert({
+            conversation_id: conversationId,
+            account_id: accountId,
+            event_type: "support_issue_recorded",
+            metadata: {
+              category,
+              summary: sanitizeUntrustedData(summary, 400),
+              order_number: order_number || null,
+              customer_id: customerId || null,
+              resolution_status,
+            },
+          });
+
+          if (error) {
+            return { success: false, error: "Failed to persist support issue record." };
+          }
+          return {
+            success: true,
+            recorded: true,
+            category,
+            resolution_status,
           };
         } catch (err) {
           return { success: false, error: err.message };
         }
       },
     }),
+  };
+};
 
-    recommend_products: tool({
-      description: "Recommend products based on a customer's needs, preferences, or context. Use this when a customer asks for suggestions like 'something for dry skin', 'a gift for my mom', or 'I need something casual'. Searches product names, descriptions, and categories to find the best matches.",
-      inputSchema: z.object({
-        query: z.string().describe("The customer's need, preference, or context (e.g. 'dry skin', 'gift for mom', 'casual outfit')"),
-      }),
-      execute: async ({ query }) => {
-        if (!query) {
-          return { success: false, error: "Please describe what you're looking for" };
-        }
+// ═════════════════════════════════════════════════════════════════════════════
+// 3. ORDER TRACKING AGENT TOOLS (Strictly Read-Only, Least Privilege)
+// ═════════════════════════════════════════════════════════════════════════════
 
-        const searchTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-        // Fetch active products (exclude hidden_from_ai and out-of-stock)
-        const { data: products, error } = await getSupabase()
-          .from("products")
-          .select("id, name, description, price, stock, category, variants")
-          .eq("account_id", accountId)
-          .eq("status", "active")
-          .neq("hidden_from_ai", true)
-          .gt("stock", 0);
-
-        if (error) {
-          return { success: false, error: "Failed to search products" };
-        }
-
-        if (!products || products.length === 0) {
-          return { success: true, message: "No products available at the moment.", products: [] };
-        }
-
-        const scored = products.map((product) => {
-          let score = 0;
-          const nameLower = (product.name || "").toLowerCase();
-          const descLower = (product.description || "").toLowerCase();
-          const catLower = (product.category || "").toLowerCase();
-          const variantText = (product.variants || []).map(v => v.name).join(" ").toLowerCase();
-          const allText = `${nameLower} ${descLower} ${catLower} ${variantText}`;
-
-          for (const term of searchTerms) {
-            if (nameLower.includes(term)) score += 10;
-            if (catLower.includes(term)) score += 8;
-            if (descLower.includes(term)) score += 5;
-            if (variantText.includes(term)) score += 7;
-            if (allText.includes(term)) score += 2;
-          }
-
-          if (product.stock > 0) score += 3;
-
-          return { ...product, score };
-        });
-
-        const recommendations = scored
-          .filter((p) => p.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 5);
-
-        if (recommendations.length === 0) {
-          return { success: true, message: `I couldn't find products matching "${query}".`, products: products.slice(0, 5) };
-        }
-
-        const currency = await getAccountCurrency(accountId);
-        return { success: true, currency, query, products: recommendations.map(({ score, ...rest }) => rest) };
-      },
-    }),
-
-    search_faq: tool({
-      description: "Search the shop's FAQ knowledge base for answers to common questions about shipping, returns, locations, hours, and policies. Use this BEFORE generating a reply when a customer asks a general question that might be covered in the FAQ.",
-      inputSchema: z.object({
-        query: z.string().describe("The customer's question or topic to search for in the FAQ (e.g. 'shipping', 'return policy', 'store hours')"),
-      }),
-      execute: async ({ query }) => {
-        if (!query) return { success: false, error: "Query is required" };
-
-        const searchTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-        const { data: faqs, error } = await getSupabase()
-          .from("faqs")
-          .select("id, question, answer, category")
-          .eq("account_id", accountId)
-          .eq("is_active", true);
-
-        if (error) {
-          return { success: false, error: "Failed to search FAQs" };
-        }
-
-        if (!faqs || faqs.length === 0) {
-          return { success: true, found: false, message: "No FAQ entries found for this store." };
-        }
-
-        // Score FAQs by relevance
-        const scored = faqs.map((faq) => {
-          let score = 0;
-          const qLower = (faq.question || "").toLowerCase();
-          const aLower = (faq.answer || "").toLowerCase();
-          const cLower = (faq.category || "").toLowerCase();
-          const allText = `${qLower} ${aLower} ${cLower}`;
-
-          for (const term of searchTerms) {
-            if (qLower.includes(term)) score += 10;
-            if (cLower.includes(term)) score += 8;
-            if (aLower.includes(term)) score += 5;
-            if (allText.includes(term)) score += 2;
-          }
-
-          return { ...faq, score };
-        });
-
-        const matches = scored
-          .filter((f) => f.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 3);
-
-        if (matches.length === 0) {
-          return { success: true, found: false, message: "No matching FAQ found. Answer from your general knowledge." };
-        }
-
-        return {
-          success: true,
-          found: true,
-          faqs: matches.map(({ score, ...rest }) => rest),
-        };
-      },
-    }),
-
-    validate_coupon: tool({
-      description: "Validate a coupon code and get discount details. Use this when a customer mentions or asks about a coupon code, promo code, or discount code. IMPORTANT: You MUST extract the exact coupon code from the customer's message (e.g. if they say 'MAR10' or 'I have code SUMMER50', pass 'MAR10' or 'SUMMER50' as the code parameter). NEVER pass an empty string.",
-      inputSchema: z.object({
-        code: z.string().describe("The exact coupon code the customer provided (e.g. 'MAR10', 'SUMMER50'). Must NOT be empty."),
-        order_total: z.coerce.number().optional().describe("The current order total"),
-      }),
-      execute: async ({ code, order_total }) => {
-        if (!code || !code.trim()) {
-          return { success: false, error: "Coupon code is required" };
-        }
-
-        const now = new Date();
-        const { data: coupon, error } = await getSupabase()
-          .from("coupons")
-          .select("*")
-          .eq("account_id", accountId)
-          .eq("code", code.trim().toUpperCase())
-          .single();
-
-        if (error || !coupon) {
-          return { success: false, valid: false, error: "Invalid coupon code" };
-        }
-
-        if (!coupon.is_active) {
-          return { success: true, valid: false, error: "This coupon is no longer active" };
-        }
-
-        if (coupon.expires_at && new Date(coupon.expires_at) < now) {
-          return { success: true, valid: false, error: "This coupon has expired" };
-        }
-
-        if (coupon.max_uses !== null && coupon.used_count >= coupon.max_uses) {
-          return { success: true, valid: false, error: "This coupon has reached its usage limit" };
-        }
-
-        let discountAmount = 0;
-        const total = order_total || 0;
-        const currency = await getAccountCurrency(accountId);
-
-        if (coupon.type === "percentage") {
-          discountAmount = total * (coupon.value / 100);
-        } else if (coupon.type === "fixed") {
-          discountAmount = parseFloat(coupon.value);
-        }
-
-        return {
-          success: true,
-          valid: true,
-          discount_amount: discountAmount,
-          currency,
-          coupon: { code: coupon.code, type: coupon.type, value: coupon.value },
-        };
-      },
-    }),
-
-    get_customer_orders: tool({
-      description: "Get all recent orders for the current customer.",
-      inputSchema: z.object({}),
-      execute: async () => {
-        const { data, error } = await getSupabase()
-          .from("orders")
-          .select("order_number, total, status, created_at, items")
-          .eq("account_id", accountId)
-          .eq("customer_id", customerId)
-          .order("created_at", { ascending: false })
-          .limit(5);
-
-        if (error) return { success: false, error: "Failed to fetch orders" };
-        return { success: true, orders: data };
-      },
-    }),
-
-    get_order_status: tool({
-      description: "Get the current status of a specific order by its order number. Accepts formats like 'ORD-001016' or 'ord-001016' (case-insensitive).",
-      inputSchema: z.object({
-        orderNumber: z.string().optional().describe("The order number to check (e.g. 'ORD-001016')"),
-        order_number: z.string().optional().describe("Alternative order number parameter"),
-      }),
-      execute: async ({ orderNumber, order_number }) => {
-        const finalOrderNumber = (orderNumber || order_number || "").toUpperCase().trim();
-        if (!finalOrderNumber) return { success: false, error: "Order number is required" };
-
-        const { data, error } = await getSupabase()
-          .from("orders")
-          .select("order_number, status, total, currency, created_at, tracking_number, carrier, payment_status, items")
-          .eq("account_id", accountId)
-          .eq("order_number", finalOrderNumber)
-          .single();
-
-        if (error || !data) {
-          // Fallback: case-insensitive search
-          const { data: fallback } = await getSupabase()
-            .from("orders")
-            .select("order_number, status, total, currency, created_at, tracking_number, carrier, payment_status, items")
-            .eq("account_id", accountId)
-            .ilike("order_number", finalOrderNumber)
-            .single();
-          if (fallback) return { success: true, order: fallback };
-          return { success: false, error: `Order '${finalOrderNumber}' not found` };
-        }
-        return { success: true, order: data };
-      },
-    }),
+export const createOrderTrackerTools = (accountId, customerId) => {
+  return {
+    get_customer_orders: buildGetCustomerOrdersTool(accountId, customerId),
+    get_order_status: buildGetOrderStatusTool(accountId, customerId),
+    search_faq: buildSearchFaqTool(accountId),
+    search_knowledge_base: buildSearchKnowledgeBaseTool(accountId),
   };
 };

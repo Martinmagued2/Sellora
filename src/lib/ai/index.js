@@ -1,9 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { generateText, stepCountIs } from "ai";
 import { routeMessage } from "./router";
-import { createSalesTools, createSupportTools } from "./tools";
+import { createSalesTools, createSupportTools, createOrderTrackerTools } from "./tools";
 import { createCartTools, createCustomerMemoryTools } from "./cart-tools";
-import { getSalesAgentPrompt, getSupportAgentPrompt, getOrderTrackerAgentPrompt, buildPersonalityFromSettings } from "./agents";
+import { getSalesAgentPrompt, getSupportAgentPrompt, getOrderTrackerAgentPrompt, buildPersonalityFromSettings, getStrictBusinessScopeInstructions, buildOffTopicRefusal } from "./agents";
+import { loadSharedBusinessContext, formatBusinessContextForPrompt } from "./context";
+import { buildSecurityRefusal, inspectAiOutput, detectCustomerLanguage } from "./security";
+import { escalateToHuman } from "./reply-helpers";
 import { getZAIConfig } from "./z-ai-config";
 import { buildFullProviderChain, recordKeyFailure, recordKeySuccess, getProviderChainSummary } from "./provider-chain";
 import { getPlanLimits } from "@/lib/plan-limits";
@@ -265,45 +268,156 @@ export async function generateAIReply({
   plan = "starter",
 }) {
   try {
-    // 1. Route the message (now returns { intent, sentiment })
-    const routingResult = plan === "starter" ? { intent: "sales", sentiment: "neutral" } : await routeMessage(customerMessage, conversationHistory);
+    const startedAt = Date.now();
+
+    // 1. Hybrid Agent Router: deterministic fast-path ALWAYS runs (0 LLM cost),
+    //    LLM classification runs for ambiguous messages on Pro+ plans.
+    const routingResult = await routeMessage(customerMessage, conversationHistory, {
+      allowLlm: plan !== "starter",
+    });
     const intent = typeof routingResult === "string" ? routingResult : routingResult.intent;
     const sentiment = typeof routingResult === "string" ? "neutral" : (routingResult.sentiment || "neutral");
+    const urgency = routingResult?.urgency || "low";
 
-    // 2. Setup Agent Prompt
+    // 1a. Code-level security refusal (prompt injection / unauthorized data access)
+    if (intent === "security_refusal") {
+      const refusal = buildSecurityRefusal(businessName, customerMessage);
+      console.warn(`[generateAIReply] Blocked prompt-injection/security attempt for "${businessName}"`);
+      return {
+        reply: refusal,
+        text: refusal,
+        intent: "security_refusal",
+        sentiment: "neutral",
+        urgency: "low",
+        shouldEscalate: false,
+        needsHumanAttention: false,
+        escalationReason: null,
+        toolCalls: null,
+        confidence: 100,
+        provider: "security-guard",
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    // 1b. Strict business-only guardrail: refuse off-topic requests immediately
+    if (intent === "off_topic") {
+      const refusal = buildOffTopicRefusal(businessName, customerMessage);
+      console.log(`[generateAIReply] Blocked off-topic message for "${businessName}"`);
+      return {
+        reply: refusal,
+        text: refusal,
+        intent: "off_topic",
+        sentiment,
+        urgency: "low",
+        shouldEscalate: false,
+        needsHumanAttention: false,
+        escalationReason: null,
+        toolCalls: null,
+        confidence: 100,
+        provider: "scope-guard",
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    // 1c. Explicit human escalation request: run real escalation workflow before replying
+    if (intent === "human_escalation") {
+      const escReason = routingResult.escalationReason || "Customer requested human support";
+      let escResult = { success: false, escalated: false, alreadyEscalated: false, merchantNotified: false };
+      if (conversationId) {
+        escResult = await escalateToHuman(conversationId, escReason, accountId, {
+          urgency: "high",
+          category: routingResult.complaintCategory || "human_request",
+          agent: "router",
+          customerName,
+          contextSummary: String(customerMessage || "").slice(0, 200),
+        });
+      }
+
+      const lang = detectCustomerLanguage(customerMessage);
+      const notified = Boolean(escResult.merchantNotified || escResult.alreadyEscalated);
+      let replyText;
+      if (lang === "ar") {
+        replyText = notified
+          ? `تم تحويل محادثتك لفريق خدمة عملاء ${businessName} وتم إشعار الفريق بالفعل، وسيتواصل معك أحد ممثلينا في أقرب وقت.`
+          : `فهمت طلبك للتواصل مع أحد ممثلي ${businessName}. تم تسجيل طلبك للمتابعة البشرية، وإذا كان الأمر عاجلاً يمكنك التواصل معنا مباشرة عبر قنوات المتجر.`;
+      } else if (lang === "fr") {
+        replyText = notified
+          ? `Votre demande a été transmise à l'équipe ${businessName} qui a été notifiée et vous répondra dès que possible.`
+          : `J'ai bien noté votre demande de parler à un membre de l'équipe ${businessName}. Votre conversation a été marquée pour un suivi humain.`;
+      } else {
+        replyText = notified
+          ? `I've transferred your conversation to the ${businessName} team and notified a human representative. Someone will follow up with you shortly.`
+          : `I've noted your request to speak with a human representative at ${businessName} and flagged this conversation for review.`;
+      }
+
+      return {
+        reply: replyText,
+        text: replyText,
+        intent: "human_escalation",
+        sentiment,
+        urgency: "high",
+        shouldEscalate: true,
+        needsHumanAttention: true,
+        escalationReason: escReason,
+        escalationResult: escResult,
+        toolCalls: null,
+        confidence: 100,
+        provider: "escalation-router",
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    // 2. Setup Agent Prompt & Least-Privilege Toolset
+    const activeAgent =
+      intent === "support"
+        ? "support"
+        : intent === "order_tracking"
+        ? "order_tracking"
+        : "sales";
+
+    // Load unified, tenant-isolated, sanitized shared business context (parallel + 60s static cache)
+    const sharedContext = await loadSharedBusinessContext({
+      accountId,
+      customerId,
+      agent: activeAgent,
+    });
+    const accountData = sharedContext.account || null;
+
+    let effectivePersonality = personality;
+    if (accountData && (accountData.ai_personality_type || accountData.ai_formality !== null)) {
+      effectivePersonality = buildPersonalityFromSettings(accountData);
+    }
+
     let systemPrompt = "";
     let tools = {};
 
-    // Plan-gated: Pro+ gets cart + customer memory tools
     const planLimits = getPlanLimits(plan);
     const canUseAgentTools = planLimits.agent_tools === true || planLimits.agent_tools === -1;
 
-    switch(intent) {
+    switch (activeAgent) {
       case "support":
-        systemPrompt = getSupportAgentPrompt(businessName, personality);
-        tools = createSupportTools(accountId, customerId);
+        systemPrompt = getSupportAgentPrompt(businessName, effectivePersonality);
+        tools = createSupportTools(accountId, customerId, conversationId);
         break;
       case "order_tracking":
-        systemPrompt = getOrderTrackerAgentPrompt(businessName, personality);
-        tools = createSupportTools(accountId, customerId);
+        systemPrompt = getOrderTrackerAgentPrompt(businessName, effectivePersonality);
+        tools = createOrderTrackerTools(accountId, customerId);
         break;
       case "sales":
       default:
-        systemPrompt = getSalesAgentPrompt(businessName, country, personality);
+        systemPrompt = getSalesAgentPrompt(businessName, country, effectivePersonality);
         tools = createSalesTools(accountId, customerId);
         break;
     }
 
-    // ─── B6: Customer memory tools (Pro+) ───
-    // AI can read/write per-customer preferences and memory
-    if (canUseAgentTools && customerId) {
+    // Customer memory tools (Pro+, Sales & Support only — Order Tracker remains strictly read-only)
+    if (canUseAgentTools && customerId && activeAgent !== "order_tracking") {
       const memoryTools = createCustomerMemoryTools(accountId, customerId);
       tools = { ...tools, ...memoryTools };
     }
 
-    // ─── H4: Cart tools (Pro+) ───
-    // AI can build multi-item carts and convert to orders
-    if (canUseAgentTools) {
+    // Cart tools (Pro+, Sales agent only — least privilege)
+    if (canUseAgentTools && activeAgent === "sales") {
       const cartTools = createCartTools(accountId, customerId, conversationId);
       tools = { ...tools, ...cartTools };
     }
@@ -358,174 +472,23 @@ export async function generateAIReply({
       console.warn("[generateAIReply] A/B test check failed:", e.message);
     }
 
-    // 3. Fetch and embed product catalog directly in the system prompt
-    // This ensures the AI can answer product questions even if tool calls fail
-    let productContext = "";
-    try {
-      const { data: accountData } = await getSupabase()
-        .from("accounts")
-        .select("currency, ai_name, ai_avatar, ai_personality_type, ai_custom_description, ai_formality, ai_enthusiasm, ai_verbosity, ai_empathy, ai_max_response_length, ai_auto_suggest_products, ai_escalation_keywords, ai_forbidden_topics, ai_personality, ai_dialect, scarcity_threshold, scarcity_enabled, business_hours, after_hours_auto_pilot, timezone")
-        .eq("id", accountId)
-        .single();
-      
-      const currency = accountData?.currency || "EGP";
+    // 3. Build unified, sanitized, agent-scoped business context (zero redundant DB queries, zero cross-tenant leaks)
+    const sharedContextPrompt = formatBusinessContextForPrompt(sharedContext, { agent: activeAgent });
+    const storePoliciesText = (sharedContext.policies || []).map((p) => `${p.title}: ${p.content}`).join("\n");
 
-      // Use structured personality settings if available, otherwise fall back to simple text
-      let effectivePersonality = personality;
-      if (accountData && (accountData.ai_personality_type || accountData.ai_formality !== null)) {
-        effectivePersonality = buildPersonalityFromSettings(accountData);
-      } else if (accountData?.ai_personality) {
-        effectivePersonality = accountData.ai_personality;
+    // Seamless Agent Handoff context (preserves referenced orders & continuity across agent switches)
+    let handoffContext = "";
+    if (routingResult?.handoff && (routingResult.handoff.switched || routingResult.handoff.referencedOrders?.length > 0)) {
+      handoffContext = `\n\n═══ AGENT HANDOFF CONTEXT ═══\n`;
+      if (routingResult.handoff.switched) {
+        handoffContext += `Switched from ${routingResult.handoff.from} → ${routingResult.handoff.to}. Continue seamlessly without asking the customer to repeat information.\n`;
       }
-
-      // Re-generate the system prompt with the enhanced personality if we have structured settings
-      if (effectivePersonality !== personality) {
-        switch(intent) {
-          case "support":
-            systemPrompt = getSupportAgentPrompt(businessName, effectivePersonality);
-            break;
-          case "order_tracking":
-            systemPrompt = getOrderTrackerAgentPrompt(businessName, effectivePersonality);
-            break;
-          case "sales":
-          default:
-            systemPrompt = getSalesAgentPrompt(businessName, country, effectivePersonality);
-            break;
-        }
+      if (routingResult.handoff.referencedOrders?.length > 0) {
+        handoffContext += `Referenced order numbers in this chat: ${routingResult.handoff.referencedOrders.join(", ")}\n`;
       }
-
-      const { data: products, error: productError } = await getSupabase()
-        .from("products")
-        .select("id, name, price, description, category, stock, variants, sku, image_urls, status, account_id, store_id")
-        .eq("account_id", accountId)
-        .order("created_at", { ascending: false })
-        .limit(50);
-
-      console.log(`[generateAIReply] Product fetch: accountId=${accountId}, found=${products?.length || 0} products, error=${productError?.message || "none"}`);
-
-      // If no products found with account_id filter, try fetching ALL products
-      // to see if they exist under a different account_id (debugging)
-      if (!products || products.length === 0) {
-        const { data: allProducts, error: allErr } = await getSupabase()
-          .from("products")
-          .select("id, name, account_id, store_id, status")
-          .order("created_at", { ascending: false })
-          .limit(5);
-        console.log(`[generateAIReply] DEBUG: Total products in DB (any account): ${allProducts?.length || 0}`);
-        if (allProducts && allProducts.length > 0) {
-          console.log(`[generateAIReply] DEBUG: Sample product account_ids:`, allProducts.map(p => ({ name: p.name, account_id: p.account_id, store_id: p.store_id, status: p.status })));
-        }
+      if (routingResult.complaintCategory) {
+        handoffContext += `Detected issue category: ${routingResult.complaintCategory} (urgency: ${urgency})\n`;
       }
-
-      if (products && products.length > 0) {
-        // Log first 3 product names for debugging
-        products.slice(0, 3).forEach((p, i) => {
-          console.log(`[generateAIReply]   Product ${i+1}: ${p.name} (${p.price}) [status: ${p.status}]`);
-        });
-
-        productContext = `\n\n═══ YOUR COMPLETE PRODUCT CATALOG (${products.length} products) ═══\n`;
-        productContext += `You have INSTANT access to all product information below. Do NOT say "let me check" — you already know everything.\n\n`;
-
-        products.forEach((p, idx) => {
-          productContext += `📦 PRODUCT #${idx + 1}: ${p.name}\n`;
-          productContext += `   Price: ${p.price} ${currency}\n`;
-          productContext += `   Stock: ${p.stock} units${p.stock <= 5 ? ' ⚠️ LOW STOCK — mention scarcity!' : ''}\n`;
-          if (p.category) productContext += `   Category: ${p.category}\n`;
-          if (p.sku) productContext += `   SKU: ${p.sku}\n`;
-          if (p.description) productContext += `   Description: ${p.description.slice(0, 300)}\n`;
-          if (p.variants && p.variants.length > 0) {
-            productContext += `   Variants:\n`;
-            p.variants.forEach(v => {
-              productContext += `     • ${v.name}: ${v.price || p.price} ${currency} (${v.stock || 0} in stock)\n`;
-            });
-          }
-          if (p.image_urls && p.image_urls.length > 0) {
-            productContext += `   Has images: Yes (${p.image_urls.length} images)\n`;
-          }
-          productContext += `\n`;
-        });
-
-        productContext += `CATALOG RULES:
-- When a customer asks "what do you sell?" → list 3-5 top products with names + prices
-- When they ask about a specific product → give full details from above
-- When they ask for recommendations → pick products that match their needs from the catalog
-- When a product has stock ≤ 5 → MENTION SCARCITY ("🔥 Only X left!")
-- When a product has variants → ALWAYS mention available options
-- NEVER say "I need to check our inventory" — the catalog is RIGHT HERE in your context
-- If a customer asks about a product NOT in the catalog → use search_products tool
-- Proactively suggest complementary products (e.g., "Since you're getting X, you might also like Y")`;
-      } else {
-        productContext = "\n\nNOTE: Your store currently has no products added yet. If the customer asks about products, let them know the store is still being set up.";
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] Failed to fetch products for context:", e.message);
-    }
-
-    // 3.5. Fetch and embed business policies in the system prompt
-    // This ensures the AI always knows the store's policies even if tool calls fail
-    let policyContext = "";
-    try {
-      const { data: policies } = await getSupabase()
-        .from("business_policies")
-        .select("title, content, category")
-        .eq("account_id", accountId)
-        .eq("is_active", true)
-        .order("sort_order", { ascending: true });
-
-      if (policies && policies.length > 0) {
-        policyContext = `\n\nYOUR STORE POLICIES (YOU MUST FOLLOW THESE):\n${policies.map(p =>
-          `\u2022 [${p.category}] ${p.title}: ${p.content}`
-        ).join('\n')}\n\nIMPORTANT: When customers ask about returns, shipping, exchanges, refunds, payment methods, cancellations, warranties, or any policy-related question, you MUST answer based on the policies above. Do NOT make up your own policies. If a customer asks about something not covered in the policies, say you'll check with the store owner and get back to them.`;
-      } else {
-        policyContext = "\n\nNOTE: Your store has no policies configured yet. If the customer asks about returns, shipping, or policies, let them know you'll check with the store owner and get back to them. Do NOT make up policies.";
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] Failed to fetch policies for context:", e.message);
-    }
-
-    // ─── Fix #9: Embed top FAQs in system prompt ───
-    let faqContext = "";
-    try {
-      const { data: faqs } = await getSupabase()
-        .from("faqs")
-        .select("question, answer")
-        .eq("account_id", accountId)
-        .eq("is_active", true)
-        .order("created_at", { ascending: false })
-        .limit(15);
-
-      if (faqs && faqs.length > 0) {
-        faqContext = `\n\n═══ FREQUENTLY ASKED QUESTIONS (${faqs.length} FAQs) ═══\n`;
-        faqContext += `When a customer asks any of these questions, answer directly from the FAQ. Do NOT say "let me check" — you already know the answer.\n\n`;
-        faqs.forEach((f, i) => {
-          faqContext += `Q${i + 1}: ${f.question}\nA: ${f.answer?.slice(0, 500) || "N/A"}\n\n`;
-        });
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] FAQ context fetch failed:", e.message);
-    }
-
-    // ─── Social Selling / Dynamic Negotiation Guardrails ───
-    let haggleContext = "";
-    try {
-      const { data: haggle } = await getSupabase()
-        .from("social_haggle_settings")
-        .select("is_enabled, max_discount_pct, min_margin_pct, personality_style")
-        .eq("store_id", accountId)
-        .maybeSingle();
-
-      if (haggle) {
-        if (haggle.is_enabled) {
-          haggleContext = `\n\n═══ NEGOTIATION & DISCOUNT GUARDRAILS ═══\n`;
-          haggleContext += `- Negotiation is ENABLED (posture: ${haggle.personality_style || "friendly_negotiator"}).\n`;
-          haggleContext += `- NEVER offer more than ${haggle.max_discount_pct ?? 15}% discount under any circumstance.\n`;
-          haggleContext += `- Maintain at least ${haggle.min_margin_pct ?? 25}% profit margin when negotiating bundles or discounts.\n`;
-        } else {
-          haggleContext = `\n\n═══ NEGOTIATION & DISCOUNT GUARDRAILS ═══\n- Dynamic discounting is PAUSED. Quote catalog prices only; do not invent ad-hoc discounts.\n`;
-        }
-      }
-    } catch {
-      // Optional table — ignore if not migrated
     }
 
     // 4. Format History — Fix #2: Bump from 6 to 20 messages (Pro+)
@@ -570,128 +533,58 @@ export async function generateAIReply({
     
     formattedMessages.push({ role: "user", content: customerMessage });
 
-    // ─── Feature 9: After-Hours Auto-Pilot Switch ───
+    // After-Hours Auto-Pilot (from sharedContext.account — 0 extra DB queries)
     let afterHoursContext = "";
     try {
       if (accountData?.after_hours_auto_pilot && accountData?.business_hours) {
         const { isBusinessOpen } = await import("@/lib/business-hours");
         const isOpen = isBusinessOpen(accountData.business_hours, accountData.timezone || "Africa/Cairo");
-
         if (!isOpen) {
-          afterHoursContext = "\n\n⚠️ AFTER-HOURS MODE: The store is currently CLOSED and no human agents are available. You are in full AUTO-PILOT mode. Handle everything yourself — answer questions, recommend products, create orders, and process payments autonomously. If a customer asks to speak to a human, politely explain that the team is currently away but will follow up tomorrow during business hours, and you can help them with anything they need right now. Be extra helpful and proactive to compensate for the absence of human agents.";
-          console.log("[generateAIReply] After-hours auto-pilot ACTIVE — store is closed");
+          afterHoursContext =
+            "\n\n⚠️ AFTER-HOURS MODE: The store is currently CLOSED and no human agents are online. Help the customer autonomously within store policies. If they need human assistance, explain that the team will follow up during business hours.";
         }
       }
     } catch (e) {
       console.warn("[generateAIReply] Business hours check failed:", e.message);
     }
 
-    // ─── Customer Context: Recent orders + customer info ───
-    let customerContext = "";
-    try {
-      if (customerId) {
-        const { data: customer } = await getSupabase()
-          .from("customers")
-          .select("name, phone, email, total_orders, total_spent, tags, notes, last_order_at, is_returning")
-          .eq("id", customerId)
-          .maybeSingle();
+    // Dialect preference (from sharedContext.account — 0 extra DB queries)
+    const dialect = accountData?.ai_dialect || "auto";
+    const dialectInstructions = {
+      egyptian: "\n\n⚠️ CRITICAL LANGUAGE RULE: Speak in natural Egyptian Arabic dialect (مصري عامي) when the customer writes in Arabic, or match the customer's language naturally.",
+      gulf: "\n\n⚠️ CRITICAL LANGUAGE RULE: Speak in natural Gulf Arabic dialect (خليجي) when the customer writes in Arabic, or match the customer's language naturally.",
+      levantine: "\n\n⚠️ CRITICAL LANGUAGE RULE: Speak in natural Levantine Arabic dialect (شامي) when the customer writes in Arabic, or match the customer's language naturally.",
+      formal: "\n\n⚠️ CRITICAL LANGUAGE RULE: Speak in clear Modern Standard Arabic (الفصحى) when the customer writes in Arabic, or match the customer's language naturally.",
+      english: "\n\n⚠️ CRITICAL LANGUAGE RULE: Respond in clear, friendly English.",
+      auto: "",
+    };
+    const dialectContext = dialect !== "auto" && dialectInstructions[dialect] ? dialectInstructions[dialect] : "";
 
-        if (customer) {
-          customerContext = `\n\n═══ CUSTOMER PROFILE ═══\n`;
-          customerContext += `Name: ${customer.name || "Unknown"}\n`;
-          customerContext += `Phone: ${customer.phone || "N/A"}\n`;
-          customerContext += `Total Orders: ${customer.total_orders || 0}\n`;
-          customerContext += `Total Spent: ${customer.total_spent || 0} ${currency}\n`;
-          customerContext += `Returning Customer: ${customer.is_returning ? "Yes" : "No"}\n`;
-          if (customer.tags && customer.tags.length > 0) {
-            customerContext += `Tags: ${customer.tags.join(", ")}\n`;
-          }
-          if (customer.notes) {
-            customerContext += `Notes: ${customer.notes}\n`;
-          }
-          if (customer.last_order_at) {
-            customerContext += `Last Order: ${new Date(customer.last_order_at).toLocaleDateString()}\n`;
-          }
-
-          // Fetch last 3 orders
-          const { data: recentOrders } = await getSupabase()
-            .from("orders")
-            .select("order_number, total, status, payment_status, created_at, items")
-            .eq("customer_id", customerId)
-            .order("created_at", { ascending: false })
-            .limit(3);
-
-          if (recentOrders && recentOrders.length > 0) {
-            customerContext += `\nRecent Orders:\n`;
-            recentOrders.forEach(o => {
-              customerContext += `  • #${o.order_number} — ${o.total} ${currency} — ${o.status} — ${new Date(o.created_at).toLocaleDateString()}\n`;
-              if (o.items && Array.isArray(o.items)) {
-                customerContext += `    Items: ${o.items.map(i => `${i.name} ×${i.qty || 1}`).join(", ")}\n`;
-              }
-            });
-          }
-
-          customerContext += `\nCUSTOMER CONTEXT RULES:
-- If returning customer: acknowledge ("Welcome back, {name}!")
-- If VIP tag: treat as priority customer
-- If they have notes: use that info to personalize
-- Reference their past orders when relevant ("Last time you ordered X...")
-- Use their name in greetings`;
-        }
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] Customer context fetch failed:", e.message);
-    }
-
-    // ─── Feature 4: Arabic Dialect Injection ───
-    let dialectContext = "";
-    try {
-      const { data: acctDialect } = await getSupabase()
-        .from("accounts")
-        .select("ai_dialect")
-        .eq("id", accountId)
-        .maybeSingle();
-
-      const dialect = acctDialect?.ai_dialect || "auto";
-      const dialectInstructions = {
-        egyptian: "\n\n⚠️ CRITICAL LANGUAGE RULE: You MUST speak in Egyptian Arabic dialect (مصري عامي). Use Egyptian slang and expressions naturally: 'يا هلا', 'منورنا', 'يا فندم', 'خالص', 'ماشي', 'تمام', 'إحنا', 'دي', 'ده', 'عشان'. Be warm, friendly, and casual — like a helpful Egyptian shop owner chatting with a customer on WhatsApp. Never use stiff formal Arabic unless the customer explicitly speaks Fusha.",
-        gulf: "\n\n⚠️ CRITICAL LANGUAGE RULE: You MUST speak in Gulf Arabic dialect (خليجي). Use Gulf expressions naturally: 'حياك الله', 'طويل العمر', 'ياللا', 'وايد', 'شسالفة', 'زين'. Be respectful, warm, and hospitable — like a premium Gulf brand concierge. Use 'أنتم' for plural address.",
-        levantine: "\n\n⚠️ CRITICAL LANGUAGE RULE: You MUST speak in Levantine Arabic dialect (شامي). Use Levantine expressions naturally: 'أهلاً وسهلاً', 'تكرم عينك', 'لك', 'شو', 'هيك', 'منيح'. Be warm, friendly, and helpful — like a friendly Levantine shop owner.",
-        formal: "\n\n⚠️ CRITICAL LANGUAGE RULE: You MUST speak in Formal Arabic (الفصحى). Use proper Modern Standard Arabic with correct grammar. Be professional, polite, and respectful — like a corporate customer service representative. Use 'حضرتك' for polite address.",
-        english: "\n\n⚠️ CRITICAL LANGUAGE RULE: You MUST respond in English. Be professional and friendly. If the customer writes in Arabic, respond in English but acknowledge their message.",
-        auto: "", // Auto = detect customer's language and match it
-      };
-
-      if (dialect !== "auto" && dialectInstructions[dialect]) {
-        dialectContext = dialectInstructions[dialect];
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] Dialect fetch failed:", e.message);
-    }
-
-    // ─── Feature 6: Low Stock Scarcity Trigger ───
+    // Scarcity rule (Sales agent only, from sharedContext.account — 0 extra DB queries)
     let scarcityContext = "";
-    try {
-      const { data: acctScarcity } = await getSupabase()
-        .from("accounts")
-        .select("scarcity_threshold, scarcity_enabled")
-        .eq("id", accountId)
-        .maybeSingle();
-
-      if (acctScarcity?.scarcity_enabled !== false) {
-        const threshold = acctScarcity?.scarcity_threshold || 5;
-        scarcityContext = `\n\n⚠️ SCARCITY MARKETING RULE: When recommending or discussing ANY product that has stock ≤ ${threshold} units, you MUST proactively mention scarcity to create urgency. Examples: "🔥 Note: Only ${threshold} pieces left in stock! I recommend reserving yours today." or "Hurry! This item is selling fast — only ${threshold} remaining." This applies to both Arabic and English. Be natural — don't sound pushy, but DO mention it every time a low-stock product comes up.`;
-      }
-    } catch (e) {
-      console.warn("[generateAIReply] Scarcity fetch failed:", e.message);
+    if (activeAgent === "sales" && accountData?.scarcity_enabled !== false) {
+      const threshold = accountData?.scarcity_threshold || 5;
+      scarcityContext = `\n\n⚠️ SCARCITY RULE: When discussing an in-stock product with stock ≤ ${threshold}, naturally note the low stock without fabricating numbers.`;
     }
 
-    const fullSystemPrompt = systemPrompt + productContext + customerContext + policyContext + faqContext + haggleContext + afterHoursContext + dialectContext + scarcityContext;
+    const strictScopeGuard = getStrictBusinessScopeInstructions(businessName);
+    const fullSystemPrompt =
+      systemPrompt +
+      sharedContextPrompt +
+      handoffContext +
+      afterHoursContext +
+      dialectContext +
+      scarcityContext +
+      "\n\n" +
+      strictScopeGuard;
 
-    // 5. Try providers with robust fallback
+    // 5. Try providers with robust fallback & structured telemetry
     const providerChain = buildProviderChain();
     let text = "";
     let toolCalls = null;
+    let toolResults = [];
+    let usedProvider = null;
+    let tokenUsage = null;
     let lastError = null;
 
     if (providerChain.length === 0) {
@@ -722,8 +615,14 @@ export async function generateAIReply({
           });
           text = result.text;
           toolCalls = result.toolCalls;
+          if (Array.isArray(result.toolResults)) {
+            toolResults = result.toolResults;
+          } else if (Array.isArray(result.steps)) {
+            toolResults = result.steps.flatMap((s) => s.toolResults || []);
+          }
           if (text && text.trim()) {
-            // ✅ Success — record it so this key stays healthy
+            usedProvider = provider.name;
+            tokenUsage = result.usage || null;
             if (provider._provider !== undefined) recordKeySuccess(provider._provider, provider._keyIndex);
             break;
           }
@@ -748,7 +647,8 @@ export async function generateAIReply({
         });
         text = result.text;
         if (text && text.trim()) {
-          // ✅ Success
+          usedProvider = provider.name;
+          tokenUsage = result.usage || null;
           if (provider._provider !== undefined) recordKeySuccess(provider._provider, provider._keyIndex);
           break;
         }
@@ -855,18 +755,51 @@ export async function generateAIReply({
       }
     }
 
-    // 5.5. Check for escalation tag in AI reply
-    let needsHumanAttention = false;
-    let escalationReason = null;
+    // 5.5. Check for escalation tag in AI reply OR router-detected escalation
+    let needsHumanAttention = Boolean(routingResult?.needsHumanEscalation);
+    let escalationReason = routingResult?.escalationReason || null;
     if (text) {
       const escalateMatch = text.match(/\[ESCALATE:\s*(.+?)\]/i);
       if (escalateMatch) {
         needsHumanAttention = true;
         escalationReason = escalateMatch[1].trim();
-        // Remove the escalation tag from the customer-facing reply
-        text = text.replace(/\[ESCALATE:\s*.+?\]/gi, '').trim();
+        text = text.replace(/\[ESCALATE:\s*.+?\]/gi, "").trim();
         console.log(`[generateAIReply] AI escalated: ${escalationReason}`);
       }
+    }
+
+    // 5.6. Code-level output inspection (secrets, prompt leaks, fabricated order claims, unauthorized refunds)
+    let outputIssues = [];
+    if (text) {
+      const inspected = inspectAiOutput({
+        text,
+        businessName,
+        customerMessage,
+        toolResults,
+        storePoliciesText,
+      });
+      text = inspected.text;
+      outputIssues = inspected.issues;
+      if (outputIssues.length > 0) {
+        console.warn("[generateAIReply] Output security guardrail triggered:", outputIssues);
+      }
+    }
+
+    // 5.7. Real escalation persistence & merchant notification (never claim notified if it failed)
+    let escalationResult = null;
+    if (needsHumanAttention && conversationId) {
+      escalationResult = await escalateToHuman(
+        conversationId,
+        escalationReason || "Escalated by AI agent",
+        accountId,
+        {
+          urgency: urgency === "low" ? "medium" : urgency,
+          category: routingResult?.complaintCategory || activeAgent,
+          agent: activeAgent,
+          customerName,
+          contextSummary: String(customerMessage || "").slice(0, 200),
+        }
+      );
     }
 
     // 6. Track A/B test impression if applicable
@@ -895,18 +828,16 @@ export async function generateAIReply({
       }
     }
 
-    // If all providers failed, generate a polite fallback reply
-    // instead of returning null (which means the customer gets NO response)
+    // If all providers failed, return an honest fallback (never claim "team notified" unless verified)
     if (!text || !text.trim()) {
       console.error("[generateAIReply] All providers failed. Last error:", lastError?.message);
-      const fallbackReplies = {
-        sales: `Thank you for your interest! I'm currently experiencing high demand. A team member will follow up with you shortly to help you with your request.`,
-        support: `I appreciate your patience! I'm having trouble connecting right now. Our support team has been notified and will get back to you shortly.`,
-        order_tracking: `I'm having trouble accessing order information right now. Our team has been notified and will update you on your order status shortly.`,
-        general: `Thanks for reaching out! I'm experiencing some connectivity issues right now, but our team has been notified and will respond to you shortly.`,
-      };
-      text = fallbackReplies[intent] || fallbackReplies.general;
-      console.log(`[generateAIReply] Using fallback reply for intent: ${intent}`);
+      const lang = detectCustomerLanguage(customerMessage);
+      text =
+        lang === "ar"
+          ? `عذراً، نواجه مشكلة تقنية مؤقتة حالياً في ${businessName}. يرجى إعادة المحاولة بعد قليل أو ترك رسالتك وسيتم مراجعتها.`
+          : lang === "fr"
+          ? `Désolé, nous rencontrons un problème technique temporaire chez ${businessName}. Veuillez réessayer dans quelques instants.`
+          : `I'm sorry, I'm having temporary trouble responding right now. Please try again in a moment and a team member at ${businessName} will review your message.`;
     }
 
     // ─── Confidence scoring ───
@@ -945,7 +876,33 @@ export async function generateAIReply({
     }
     confidence = Math.max(0, Math.min(100, confidence));
 
-    return { reply: text, intent, sentiment, toolCalls, needsHumanAttention, escalationReason, confidence, abTestVariant: abTestVariant?.name || null, abTestId };
+    const latencyMs = Date.now() - startedAt;
+    console.log("[generateAIReply] Telemetry:", JSON.stringify({
+      agent: activeAgent,
+      routingSource: routingResult?.routingSource || "unknown",
+      provider: usedProvider || "fallback",
+      latencyMs,
+      toolCallsCount: toolCalls?.length || 0,
+      escalated: needsHumanAttention,
+      outputIssues,
+    }));
+
+    return {
+      reply: text,
+      intent,
+      agent: activeAgent,
+      sentiment,
+      urgency,
+      toolCalls,
+      needsHumanAttention,
+      escalationReason,
+      escalationResult,
+      confidence,
+      abTestVariant: abTestVariant?.name || null,
+      abTestId,
+      latencyMs,
+      tokenUsage,
+    };
   } catch (err) {
     console.error("Error generating AI reply:", err);
     // CRITICAL: Never return null reply — the customer must always get some response.

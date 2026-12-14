@@ -158,18 +158,60 @@ export function humanReplyDelay(replyText = "") {
 
 /**
  * Mark a conversation as escalated to the human queue.
- * Sets ai_paused=TRUE with a 4-hour auto-resume and records the reason.
+ *
+ * Production Escalation Workflow:
+ *  1. Prevents duplicate escalation notifications if already escalated.
+ *  2. Marks conversation `ai_paused = TRUE` (4-hour auto-resume) + `status = "needs_attention"`.
+ *  3. Persists a structured escalation record in `conversation_events` with urgency & context.
+ *  4. Notifies the merchant through Sellora's existing notification infrastructure (`notify`).
+ *  5. Returns explicit `{ success, escalated, alreadyEscalated, merchantNotified, error }`
+ *     so callers never falsely claim a human was notified when the workflow failed.
  *
  * @param {string} conversationId
  * @param {string} reason - why the escalation happened
- * @param {string} [accountId]
+ * @param {string|null} [accountId]
+ * @param {Object} [options] - { urgency, category, agent, customerName, contextSummary }
  */
-export async function escalateToHuman(conversationId, reason, accountId = null) {
-  try {
-    const fourHoursFromNow = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
-    const supabase = getSupabase();
+export async function escalateToHuman(conversationId, reason, accountId = null, options = {}) {
+  if (!conversationId) {
+    return {
+      success: false,
+      escalated: false,
+      alreadyEscalated: false,
+      merchantNotified: false,
+      error: "conversationId is required",
+    };
+  }
 
-    await supabase
+  try {
+    const supabase = getSupabase();
+    const urgency = options.urgency || "high";
+    const category = options.category || "general";
+    const agent = options.agent || "support";
+    const contextSummary = options.contextSummary || null;
+
+    // 1. Duplicate escalation guard
+    const { data: existingConv } = await supabase
+      .from("conversations")
+      .select("id, account_id, ai_paused, status, escalation_reason")
+      .eq("id", conversationId)
+      .maybeSingle();
+
+    const resolvedAccountId = accountId || existingConv?.account_id || null;
+
+    if (existingConv?.ai_paused && existingConv?.status === "needs_attention") {
+      return {
+        success: true,
+        escalated: true,
+        alreadyEscalated: true,
+        merchantNotified: false,
+      };
+    }
+
+    const fourHoursFromNow = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+
+    // 2. Persist conversation escalation state (scoped to accountId when available)
+    let updateQuery = supabase
       .from("conversations")
       .update({
         ai_paused: true,
@@ -179,21 +221,85 @@ export async function escalateToHuman(conversationId, reason, accountId = null) 
       })
       .eq("id", conversationId);
 
-    // Record the event
-    if (accountId) {
-      await supabase.from("conversation_events").insert({
+    if (resolvedAccountId) {
+      updateQuery = updateQuery.eq("account_id", resolvedAccountId);
+    }
+
+    const { error: updateErr } = await updateQuery;
+    if (updateErr) {
+      console.error("[AI-HELPERS] escalateToHuman DB update failed:", updateErr.message);
+      return {
+        success: false,
+        escalated: false,
+        alreadyEscalated: false,
+        merchantNotified: false,
+        error: updateErr.message,
+      };
+    }
+
+    // 3. Persist structured escalation event
+    if (resolvedAccountId) {
+      const { error: eventErr } = await supabase.from("conversation_events").insert({
         conversation_id: conversationId,
-        account_id: accountId,
+        account_id: resolvedAccountId,
         event_type: "escalated",
-        metadata: { reason, auto_resume_at: fourHoursFromNow },
+        metadata: {
+          reason,
+          urgency,
+          category,
+          agent,
+          context_summary: contextSummary,
+          auto_resume_at: fourHoursFromNow,
+        },
       });
+      if (eventErr) {
+        console.warn("[AI-HELPERS] conversation_events insert warning:", eventErr.message);
+      }
+    }
+
+    // 4. Notify merchant using existing notification infrastructure
+    let merchantNotified = false;
+    if (resolvedAccountId) {
+      try {
+        const { notify } = await import("@/lib/notifications");
+        const notifyRes = await notify({
+          accountId: resolvedAccountId,
+          type: "escalation",
+          title: `Human Handoff Needed (${urgency.toUpperCase()})`,
+          message: `${options.customerName ? `${options.customerName}: ` : ""}${reason}`,
+          data: {
+            conversationId,
+            reason,
+            urgency,
+            category,
+            agent,
+          },
+        });
+        merchantNotified = Boolean(notifyRes?.success);
+      } catch (notifyErr) {
+        console.warn("[AI-HELPERS] Merchant notification failed:", notifyErr.message);
+      }
     }
 
     console.log(
-      `[AI-HELPERS] Conversation ${conversationId} escalated to human: ${reason}`
+      `[AI-HELPERS] Conversation ${conversationId} escalated to human (notified=${merchantNotified}): ${reason}`
     );
+
+    return {
+      success: true,
+      escalated: true,
+      alreadyEscalated: false,
+      merchantNotified,
+    };
   } catch (err) {
-    console.warn("[AI-HELPERS] escalateToHuman failed:", err.message);
+    console.error("[AI-HELPERS] escalateToHuman failed:", err.message);
+    return {
+      success: false,
+      escalated: false,
+      alreadyEscalated: false,
+      merchantNotified: false,
+      error: err.message,
+    };
   }
 }
 
