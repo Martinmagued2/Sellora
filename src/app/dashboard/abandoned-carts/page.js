@@ -21,6 +21,7 @@ const channelConfig = {
   whatsapp: { emoji: "📱", label: "WhatsApp", class: "whatsapp" },
   instagram: { emoji: "📸", label: "Instagram", class: "instagram" },
   facebook: { emoji: "💬", label: "Facebook", class: "facebook" },
+  storefront: { emoji: "🛍️", label: "Storefront", class: "storefront" },
 };
 
 function formatTimeAgo(dateStr) {
@@ -91,7 +92,12 @@ export default function AbandonedCartsPage() {
     setLoading(false);
   }, [filter]);
 
-  useEffect(() => { fetchCarts(); }, [fetchCarts]);
+  useEffect(() => {
+    (async () => {
+      await Promise.resolve();
+      await fetchCarts();
+    })();
+  }, [fetchCarts]);
 
   // Filter carts by search
   const filteredCarts = carts.filter(cart => {

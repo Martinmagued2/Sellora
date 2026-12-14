@@ -98,7 +98,7 @@ export async function GET(req) {
     // List view — return all active products for this store
     const { data: products, error: productsErr } = await admin
       .from("products")
-      .select("id, name, description, price, currency, stock, category, image_urls, status")
+      .select("id, name, description, price, currency, stock, category, variants, image_urls, status")
       .eq("account_id", store.account_id)
       .eq("status", "active")
       .order("created_at", { ascending: false })

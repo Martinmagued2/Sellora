@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   Search, MessageCircle, Star,
   ChevronRight, ArrowLeft, Package, Check, Share2, Truck, Shield,
+  ShoppingCart, Plus, Minus, Trash2, X, Loader2, CheckCircle,
 } from "lucide-react";
 
 // Brand icons (Instagram, Facebook) were removed from lucide-react in v1+.
@@ -62,6 +64,246 @@ export default function StorefrontPage() {
   const [categories, setCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState("all");
   const [shareStatus, setShareStatus] = useState(null); // null | "sharing" | "copied" | "error"
+
+  // ─── Shopping Cart state ───
+  const [cartItems, setCartItems] = useState([]);
+  const [cartMeta, setCartMeta] = useState({ cartId: null, abandonedCartId: null });
+  const [cartOpen, setCartOpen] = useState(false);
+  const [selectedVariant, setSelectedVariant] = useState(null);
+  const [addedKey, setAddedKey] = useState(null);
+  const [checkoutStep, setCheckoutStep] = useState(false);
+  const [checkoutForm, setCheckoutForm] = useState({
+    name: "",
+    phone: "",
+    address: "",
+    notes: "",
+    paymentMethod: "cod",
+  });
+  const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState(null);
+  const [orderConfirmation, setOrderConfirmation] = useState(null);
+
+  const storageKey = slug ? `sellora_store_cart_${slug}` : null;
+
+  // Restore saved cart from localStorage on mount
+  useEffect(() => {
+    if (!storageKey) return;
+    (async () => {
+      await Promise.resolve();
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.items)) setCartItems(parsed.items);
+        if (parsed.cartId || parsed.abandonedCartId) {
+          setCartMeta({
+            cartId: parsed.cartId || null,
+            abandonedCartId: parsed.abandonedCartId || null,
+          });
+        }
+      } catch {}
+    })();
+  }, [storageKey]);
+
+  const persistLocalCart = (items, meta) => {
+    if (!storageKey) return;
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          items,
+          cartId: meta?.cartId || null,
+          abandonedCartId: meta?.abandonedCartId || null,
+        })
+      );
+    } catch {}
+  };
+
+  const syncCartWithServer = async (nextItems, currentMeta) => {
+    if (!slug) return;
+    try {
+      const res = await fetch("/api/store/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug,
+          cartId: currentMeta?.cartId || null,
+          abandonedCartId: currentMeta?.abandonedCartId || null,
+          action: "sync",
+          items: nextItems.map((i) => ({
+            productId: i.productId,
+            qty: i.qty,
+            variant: i.variant || null,
+          })),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const nextMeta = {
+          cartId: data.cartId || currentMeta?.cartId || null,
+          abandonedCartId: data.abandonedCartId || currentMeta?.abandonedCartId || null,
+        };
+        setCartMeta(nextMeta);
+        persistLocalCart(nextItems, nextMeta);
+      }
+    } catch {
+      // Keep local cart responsive even if network is temporarily offline
+    }
+  };
+
+  const addToCart = (product, variantLabel = null) => {
+    if (!product || Number(product.stock ?? 0) <= 0) return;
+
+    let unitPrice = Number(product.price) || 0;
+    if (variantLabel && Array.isArray(product.variants)) {
+      const matched = product.variants.find(
+        (v) => (v.label || v.name) === variantLabel
+      );
+      if (matched && matched.price != null && Number(matched.price) > 0) {
+        unitPrice = Number(matched.price);
+      }
+    }
+
+    const maxStock = Number(product.stock ?? 99);
+    const key = `${product.id}::${variantLabel || ""}`;
+
+    let nextItems = [];
+    setCartItems((prev) => {
+      const idx = prev.findIndex(
+        (item) => item.productId === product.id && (item.variant || null) === (variantLabel || null)
+      );
+      if (idx >= 0) {
+        nextItems = prev.map((item, i) =>
+          i === idx ? { ...item, qty: Math.min(item.qty + 1, maxStock) } : item
+        );
+      } else {
+        nextItems = [
+          ...prev,
+          {
+            productId: product.id,
+            name: product.name,
+            price: unitPrice,
+            currency: product.currency || store?.currency || "EGP",
+            qty: 1,
+            variant: variantLabel || null,
+            imageUrl: Array.isArray(product.image_urls) ? product.image_urls[0] || null : null,
+            maxStock,
+          },
+        ];
+      }
+      persistLocalCart(nextItems, cartMeta);
+      return nextItems;
+    });
+
+    setOrderConfirmation(null);
+    setAddedKey(key);
+    setTimeout(() => setAddedKey((prev) => (prev === key ? null : prev)), 1600);
+
+    // Sync asynchronously after state update
+    setTimeout(() => {
+      syncCartWithServer(nextItems, cartMeta);
+    }, 0);
+  };
+
+  const updateCartItemQty = (productId, variant, delta) => {
+    let nextItems = [];
+    setCartItems((prev) => {
+      nextItems = prev
+        .map((item) => {
+          if (item.productId === productId && (item.variant || null) === (variant || null)) {
+            const nextQty = item.qty + delta;
+            if (nextQty <= 0) return null;
+            return { ...item, qty: Math.min(nextQty, item.maxStock || 99) };
+          }
+          return item;
+        })
+        .filter(Boolean);
+      persistLocalCart(nextItems, cartMeta);
+      return nextItems;
+    });
+    setTimeout(() => {
+      syncCartWithServer(nextItems, cartMeta);
+    }, 0);
+  };
+
+  const removeCartItem = (productId, variant) => {
+    let nextItems = [];
+    setCartItems((prev) => {
+      nextItems = prev.filter(
+        (item) => !(item.productId === productId && (item.variant || null) === (variant || null))
+      );
+      persistLocalCart(nextItems, cartMeta);
+      return nextItems;
+    });
+    setTimeout(() => {
+      syncCartWithServer(nextItems, cartMeta);
+    }, 0);
+  };
+
+  const handleCartCheckout = async (e) => {
+    e.preventDefault();
+    setCheckoutError(null);
+
+    if (!checkoutForm.name.trim() || !checkoutForm.phone.trim()) {
+      setCheckoutError("Please enter your name and phone number.");
+      return;
+    }
+
+    setCheckoutSubmitting(true);
+    try {
+      const res = await fetch("/api/store/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug,
+          cartId: cartMeta.cartId,
+          abandonedCartId: cartMeta.abandonedCartId,
+          action: "checkout",
+          paymentMethod: checkoutForm.paymentMethod,
+          customer: {
+            name: checkoutForm.name.trim(),
+            phone: checkoutForm.phone.trim(),
+            address: checkoutForm.address.trim(),
+            notes: checkoutForm.notes.trim(),
+          },
+          items: cartItems.map((i) => ({
+            productId: i.productId,
+            qty: i.qty,
+            variant: i.variant || null,
+          })),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setCheckoutError(data.error || "Could not place order. Please try again.");
+      } else {
+        setOrderConfirmation(data.order);
+        setCartItems([]);
+        setCartMeta({ cartId: null, abandonedCartId: null });
+        setCheckoutStep(false);
+        setCheckoutForm({ name: "", phone: "", address: "", notes: "", paymentMethod: "cod" });
+        if (storageKey) {
+          try { localStorage.removeItem(storageKey); } catch {}
+        }
+      }
+    } catch {
+      setCheckoutError("Network error. Please try again.");
+    }
+    setCheckoutSubmitting(false);
+  };
+
+  const cartCount = cartItems.reduce((sum, item) => sum + item.qty, 0);
+  const cartSubtotal = cartItems.reduce((sum, item) => sum + Number(item.price) * item.qty, 0);
+
+  const buildCartWhatsAppLink = () => {
+    const currency = store?.currency || "EGP";
+    const lines = cartItems.map(
+      (i) => `- ${i.name}${i.variant ? ` (${i.variant})` : ""} x${i.qty} = ${Number(i.price) * i.qty} ${currency}`
+    );
+    const msg = `Hi ${store?.name || ""}! I'd like to order:\n${lines.join("\n")}\nTotal: ${cartSubtotal.toLocaleString()} ${currency}`;
+    return `https://wa.me/${(store?.whatsappNumber || "").replace(/[^\d]/g, "")}?text=${encodeURIComponent(msg)}`;
+  };
 
   // Dynamic SEO meta tags + JSON-LD structured data
   useEffect(() => {
@@ -121,11 +363,17 @@ export default function StorefrontPage() {
   }, [slug]);
 
   const openProduct = (productId) => {
+    setSelectedVariant(null);
     router.push(`/store/${slug}?product=${productId}`, undefined, { shallow: true });
     fetch(`/api/store?slug=${encodeURIComponent(slug)}&productId=${productId}`)
       .then((r) => r.json())
       .then((data) => {
-        if (!data.error) setSelectedProduct(data);
+        if (!data.error) {
+          setSelectedProduct(data);
+          if (Array.isArray(data.product?.variants) && data.product.variants.length > 0) {
+            setSelectedVariant(data.product.variants[0].label || data.product.variants[0].name || null);
+          }
+        }
       });
   };
 
@@ -226,26 +474,427 @@ export default function StorefrontPage() {
             {error === "Store not found" ? "Store not found" : "Couldn't load store"}
           </h1>
           <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 14, marginBottom: 24 }}>{error}</p>
-          <a href="/" style={primaryBtnStyle}>
+          <Link href="/" style={primaryBtnStyle}>
             <ArrowLeft size={14} /> Back to Sellora
-          </a>
+          </Link>
         </div>
       </div>
     );
   }
 
+  // Shared Slide-Over Cart Drawer
+  const renderCartDrawer = () => {
+    if (!cartOpen) return null;
+    const currency = store?.currency || "EGP";
+
+    return (
+      <div
+        onClick={(e) => { if (e.target === e.currentTarget) setCartOpen(false); }}
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 1000,
+          background: "rgba(0, 0, 0, 0.65)",
+          backdropFilter: "blur(4px)",
+          display: "flex",
+          justifyContent: "flex-end",
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 420,
+            height: "100%",
+            background: "#11131a",
+            borderLeft: "1px solid rgba(255,255,255,0.08)",
+            display: "flex",
+            flexDirection: "column",
+            color: "#fff",
+          }}
+        >
+          {/* Drawer Header */}
+          <div
+            style={{
+              padding: "18px 20px",
+              borderBottom: "1px solid rgba(255,255,255,0.08)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <ShoppingCart size={18} color="#7E88F5" />
+              <span style={{ fontSize: 16, fontWeight: 700 }}>
+                {orderConfirmation ? "Order Confirmed" : checkoutStep ? "Checkout" : `Your Cart (${cartCount})`}
+              </span>
+            </div>
+            <button
+              onClick={() => setCartOpen(false)}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                background: "rgba(255,255,255,0.06)",
+                border: "none",
+                color: "#fff",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              aria-label="Close cart"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {/* Drawer Body */}
+          <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+            {orderConfirmation ? (
+              <div style={{ textAlign: "center", padding: "32px 12px" }}>
+                <div
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: "50%",
+                    background: "rgba(59,165,92,0.15)",
+                    color: "#3BA55C",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    margin: "0 auto 16px",
+                  }}
+                >
+                  <CheckCircle size={32} />
+                </div>
+                <h3 style={{ fontSize: 20, fontWeight: 800, margin: "0 0 8px" }}>Thank you for your order!</h3>
+                <p style={{ fontSize: 13, color: "rgba(255,255,255,0.65)", margin: "0 0 20px", lineHeight: 1.5 }}>
+                  Your order <strong style={{ color: "#fff" }}>{orderConfirmation.order_number}</strong> has been received by {store?.name}.
+                </p>
+                <div
+                  style={{
+                    padding: 14,
+                    borderRadius: 12,
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.08)",
+                    marginBottom: 20,
+                    fontSize: 13,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                    <span style={{ color: "rgba(255,255,255,0.55)" }}>Order Number</span>
+                    <strong>{orderConfirmation.order_number}</strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ color: "rgba(255,255,255,0.55)" }}>Total</span>
+                    <strong style={{ color: "#7E88F5" }}>
+                      {Number(orderConfirmation.total || 0).toLocaleString()} {orderConfirmation.currency || currency}
+                    </strong>
+                  </div>
+                </div>
+                <button
+                  onClick={() => { setOrderConfirmation(null); setCartOpen(false); }}
+                  style={{ ...primaryBtnStyle, width: "100%", justifyContent: "center" }}
+                >
+                  Continue Shopping
+                </button>
+              </div>
+            ) : cartItems.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "56px 16px" }}>
+                <ShoppingCart size={44} color="rgba(255,255,255,0.18)" />
+                <p style={{ fontSize: 15, fontWeight: 600, margin: "14px 0 6px" }}>Your cart is empty</p>
+                <p style={{ fontSize: 13, color: "rgba(255,255,255,0.5)", margin: 0 }}>
+                  Add products from {store?.name} to start your order.
+                </p>
+              </div>
+            ) : checkoutStep ? (
+              <form id="storefront-checkout-form" onSubmit={handleCartCheckout} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <button
+                  type="button"
+                  onClick={() => { setCheckoutStep(false); setCheckoutError(null); }}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "#7E88F5",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    padding: 0,
+                    alignSelf: "flex-start",
+                  }}
+                >
+                  <ArrowLeft size={13} /> Back to cart items
+                </button>
+
+                {checkoutError && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      background: "rgba(237,66,69,0.12)",
+                      border: "1px solid rgba(237,66,69,0.3)",
+                      color: "#ff8082",
+                      fontSize: 12,
+                    }}
+                  >
+                    {checkoutError}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.65)", marginBottom: 6 }}>
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={checkoutForm.name}
+                    onChange={(e) => setCheckoutForm((prev) => ({ ...prev, name: e.target.value }))}
+                    placeholder="e.g. Ahmed Mohamed"
+                    style={drawerInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.65)", marginBottom: 6 }}>
+                    Phone Number *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={checkoutForm.phone}
+                    onChange={(e) => setCheckoutForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    placeholder="e.g. 01012345678"
+                    style={drawerInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.65)", marginBottom: 6 }}>
+                    Delivery Address
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={checkoutForm.address}
+                    onChange={(e) => setCheckoutForm((prev) => ({ ...prev, address: e.target.value }))}
+                    placeholder="Street, building, area, city..."
+                    style={{ ...drawerInputStyle, resize: "vertical" }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.65)", marginBottom: 6 }}>
+                    Payment Method
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                    {[
+                      { id: "cod", label: "Cash on Delivery" },
+                      { id: "instapay", label: "InstaPay" },
+                      { id: "vodafone_cash", label: "Vodafone Cash" },
+                    ].map((pm) => (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => setCheckoutForm((prev) => ({ ...prev, paymentMethod: pm.id }))}
+                        style={{
+                          padding: "9px 6px",
+                          borderRadius: 8,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          background: checkoutForm.paymentMethod === pm.id ? "rgba(88,101,242,0.2)" : "rgba(255,255,255,0.04)",
+                          border: checkoutForm.paymentMethod === pm.id ? "1px solid #5865F2" : "1px solid rgba(255,255,255,0.1)",
+                          color: "#fff",
+                        }}
+                      >
+                        {pm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "rgba(255,255,255,0.65)", marginBottom: 6 }}>
+                    Order Notes (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={checkoutForm.notes}
+                    onChange={(e) => setCheckoutForm((prev) => ({ ...prev, notes: e.target.value }))}
+                    placeholder="Preferred delivery time, etc."
+                    style={drawerInputStyle}
+                  />
+                </div>
+              </form>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {cartItems.map((item) => (
+                  <div
+                    key={`${item.productId}::${item.variant || ""}`}
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      padding: 12,
+                      borderRadius: 12,
+                      background: "rgba(255,255,255,0.03)",
+                      border: "1px solid rgba(255,255,255,0.07)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 60,
+                        height: 60,
+                        borderRadius: 8,
+                        overflow: "hidden",
+                        background: "rgba(255,255,255,0.04)",
+                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      ) : (
+                        <Package size={20} color="rgba(255,255,255,0.25)" />
+                      )}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {item.name}
+                      </div>
+                      {item.variant && (
+                        <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)", marginTop: 2 }}>
+                          {item.variant}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#7E88F5", marginTop: 4 }}>
+                        {(Number(item.price) * item.qty).toLocaleString()} {item.currency || currency}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => updateCartItemQty(item.productId, item.variant, -1)}
+                            style={qtyBtnStyle}
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span style={{ fontSize: 12, fontWeight: 700, minWidth: 18, textAlign: "center" }}>{item.qty}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateCartItemQty(item.productId, item.variant, 1)}
+                            style={qtyBtnStyle}
+                            aria-label="Increase quantity"
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeCartItem(item.productId, item.variant)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "rgba(255,255,255,0.4)",
+                            cursor: "pointer",
+                            padding: 4,
+                          }}
+                          aria-label="Remove item"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Drawer Footer */}
+          {!orderConfirmation && cartItems.length > 0 && (
+            <div style={{ padding: 20, borderTop: "1px solid rgba(255,255,255,0.08)", background: "rgba(255,255,255,0.02)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <span style={{ fontSize: 13, color: "rgba(255,255,255,0.65)" }}>Subtotal</span>
+                <span style={{ fontSize: 18, fontWeight: 800 }}>
+                  {cartSubtotal.toLocaleString()} {currency}
+                </span>
+              </div>
+
+              {checkoutStep ? (
+                <button
+                  type="submit"
+                  form="storefront-checkout-form"
+                  disabled={checkoutSubmitting}
+                  style={{
+                    ...primaryBtnStyle,
+                    width: "100%",
+                    justifyContent: "center",
+                    opacity: checkoutSubmitting ? 0.7 : 1,
+                  }}
+                >
+                  {checkoutSubmitting ? (
+                    <><Loader2 size={15} className="spin" /> Placing Order...</>
+                  ) : (
+                    <><Check size={15} /> Confirm Order · {cartSubtotal.toLocaleString()} {currency}</>
+                  )}
+                </button>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => { setCheckoutStep(true); setCheckoutError(null); }}
+                    style={{ ...primaryBtnStyle, width: "100%", justifyContent: "center" }}
+                  >
+                    Proceed to Checkout
+                  </button>
+                  {store?.whatsappNumber && (
+                    <a
+                      href={buildCartWhatsAppLink()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ ...waBtnStyle, width: "100%", justifyContent: "center", boxSizing: "border-box" }}
+                    >
+                      <MessageCircle size={15} /> Order Cart on WhatsApp
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   // Product detail view
   if (selectedProduct) {
     const p = selectedProduct.product;
+    const detailAddedKey = `${p.id}::${selectedVariant || ""}`;
     return (
       <div style={pageStyle}>
         <div style={containerStyle}>
-          <button
-            onClick={() => { setSelectedProduct(null); router.push(`/store/${slug}`); }}
-            style={backBtnStyle}
-          >
-            <ArrowLeft size={16} /> Back to {store.name}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <button
+              onClick={() => { setSelectedProduct(null); setSelectedVariant(null); router.push(`/store/${slug}`); }}
+              style={backBtnStyle}
+            >
+              <ArrowLeft size={16} /> Back to {store.name}
+            </button>
+            <button
+              onClick={() => setCartOpen(true)}
+              style={cartHeaderBtnStyle}
+            >
+              <ShoppingCart size={15} />
+              <span>Cart</span>
+              {cartCount > 0 && <span style={cartBadgeStyle}>{cartCount}</span>}
+            </button>
+          </div>
 
           <div style={productDetailGridStyle} className="sellora-store-detail-grid">
             {/* Product image gallery */}
@@ -300,19 +949,52 @@ export default function StorefrontPage() {
               {/* Variants */}
               {p.variants && p.variants.length > 0 && (
                 <div style={{ marginBottom: 24 }}>
-                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Available Options</div>
+                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Select Option</div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {p.variants.slice(0, 6).map((v, i) => (
-                      <div key={i} style={variantPillStyle}>
-                        {v.label || v.name} {v.price ? `· ${v.price} ${p.currency || store.currency}` : ""}
-                      </div>
-                    ))}
+                    {p.variants.slice(0, 12).map((v, i) => {
+                      const label = v.label || v.name;
+                      const isSelected = selectedVariant === label;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setSelectedVariant(label)}
+                          style={{
+                            ...variantPillStyle,
+                            cursor: "pointer",
+                            background: isSelected ? "rgba(88,101,242,0.22)" : variantPillStyle.background,
+                            border: isSelected ? "1px solid #5865F2" : variantPillStyle.border,
+                            color: "#fff",
+                          }}
+                        >
+                          {label} {v.price ? `· ${v.price} ${p.currency || store.currency}` : ""}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
               {/* CTAs */}
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <button
+                  type="button"
+                  disabled={Number(p.stock ?? 0) <= 0}
+                  onClick={() => addToCart(p, selectedVariant)}
+                  style={{
+                    ...primaryBtnStyle,
+                    opacity: Number(p.stock ?? 0) <= 0 ? 0.5 : 1,
+                    cursor: Number(p.stock ?? 0) <= 0 ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {addedKey === detailAddedKey ? (
+                    <><Check size={16} /> Added to Cart!</>
+                  ) : Number(p.stock ?? 0) <= 0 ? (
+                    <>Out of Stock</>
+                  ) : (
+                    <><ShoppingCart size={16} /> Add to Cart</>
+                  )}
+                </button>
                 <a href={buildWhatsAppLink(p)} target="_blank" rel="noopener noreferrer" style={waBtnStyle}>
                   <MessageCircle size={16} /> Order on WhatsApp
                 </a>
@@ -380,6 +1062,7 @@ export default function StorefrontPage() {
             </div>
           )}
         </div>
+        {renderCartDrawer()}
       </div>
     );
   }
@@ -396,11 +1079,20 @@ export default function StorefrontPage() {
         <div style={{ ...containerStyle, position: "relative", zIndex: 1 }}>
           {/* Top bar with Sellora branding */}
           <div style={topBarStyle}>
-            <a href="/" style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none" }}>
+            <Link href="/" style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none" }}>
               <SelloraMark size={32} />
               <span style={{ fontSize: 16, fontWeight: 700, color: "#fff", letterSpacing: -0.3 }}>Sellora</span>
-            </a>
-            <div style={{ display: "flex", gap: 8 }}>
+            </Link>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                style={cartHeaderBtnStyle}
+              >
+                <ShoppingCart size={15} />
+                <span>Cart</span>
+                {cartCount > 0 && <span style={cartBadgeStyle}>{cartCount}</span>}
+              </button>
               {store.whatsappNumber && (
                 <a href={buildWhatsAppLink()} target="_blank" rel="noopener noreferrer" style={socialBtnStyle("#25D366")}>
                   <MessageCircle size={14} /> Chat
@@ -515,56 +1207,96 @@ export default function StorefrontPage() {
           </div>
         ) : (
           <div style={productsGridStyle} className="sellora-store-products">
-            {filtered.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => openProduct(p.id)}
-                style={productCardStyle}
-              >
-                <div style={productCardImageStyle}>
-                  {p.image_urls && p.image_urls[0] ? (
-                    <img src={p.image_urls[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                  ) : (
-                    <div style={{
-                      width: "100%", height: "100%",
-                      background: "linear-gradient(135deg, rgba(88,101,242,0.06), rgba(0,210,255,0.03))",
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                    }}>
-                      <Package size={32} color="rgba(255,255,255,0.15)" />
-                    </div>
-                  )}
-                  {p.stock <= 5 && p.stock > 0 && (
-                    <div style={stockBadgeStyle("low")}>Only {p.stock} left</div>
-                  )}
-                  {p.stock === 0 && (
-                    <div style={stockBadgeStyle("out")}>Sold out</div>
-                  )}
-                </div>
-                <div style={productCardBodyStyle}>
-                  {p.category && (
-                    <div style={{ fontSize: 10, color: "#00D2FF", fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 4 }}>
-                      {p.category}
-                    </div>
-                  )}
-                  <div style={productNameStyle}>{p.name}</div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
-                    <div style={productPriceStyle}>
-                      {p.price} <span style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>{p.currency || store.currency}</span>
-                    </div>
-                    <div style={waMiniBtnStyle}>
-                      <MessageCircle size={12} />
-                    </div>
+            {filtered.map((p) => {
+              const firstVariant = Array.isArray(p.variants) && p.variants.length > 0
+                ? (p.variants[0].label || p.variants[0].name || null)
+                : null;
+              const cardKey = `${p.id}::${firstVariant || ""}`;
+              const isAdded = addedKey === cardKey;
+              return (
+                <div
+                  key={p.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openProduct(p.id)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openProduct(p.id); }}
+                  style={productCardStyle}
+                >
+                  <div style={productCardImageStyle}>
+                    {p.image_urls && p.image_urls[0] ? (
+                      <img src={p.image_urls[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    ) : (
+                      <div style={{
+                        width: "100%", height: "100%",
+                        background: "linear-gradient(135deg, rgba(88,101,242,0.06), rgba(0,210,255,0.03))",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                      }}>
+                        <Package size={32} color="rgba(255,255,255,0.15)" />
+                      </div>
+                    )}
+                    {p.stock <= 5 && p.stock > 0 && (
+                      <div style={stockBadgeStyle("low")}>Only {p.stock} left</div>
+                    )}
+                    {p.stock === 0 && (
+                      <div style={stockBadgeStyle("out")}>Sold out</div>
+                    )}
                   </div>
-                  {p.stock > 0 ? (
-                    <div style={{ marginTop: 8, fontSize: 11, color: "#3BA55C", display: "flex", alignItems: "center", gap: 4 }}>
-                      <Check size={10} /> In stock
+                  <div style={productCardBodyStyle}>
+                    {p.category && (
+                      <div style={{ fontSize: 10, color: "#00D2FF", fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 4 }}>
+                        {p.category}
+                      </div>
+                    )}
+                    <div style={productNameStyle}>{p.name}</div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                      <div style={productPriceStyle}>
+                        {p.price} <span style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>{p.currency || store.currency}</span>
+                      </div>
+                      {p.stock > 0 ? (
+                        <div style={{ fontSize: 11, color: "#3BA55C", display: "flex", alignItems: "center", gap: 3 }}>
+                          <Check size={10} /> In stock
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: "#ED4245" }}>Out of stock</div>
+                      )}
                     </div>
-                  ) : (
-                    <div style={{ marginTop: 8, fontSize: 11, color: "#ED4245" }}>Out of stock</div>
-                  )}
+                    <button
+                      type="button"
+                      disabled={p.stock <= 0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addToCart(p, firstVariant);
+                      }}
+                      style={{
+                        marginTop: 10,
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: 9,
+                        border: isAdded ? "1px solid rgba(59,165,92,0.4)" : "1px solid rgba(88,101,242,0.35)",
+                        background: isAdded ? "rgba(59,165,92,0.16)" : "rgba(88,101,242,0.16)",
+                        color: isAdded ? "#3BA55C" : "#fff",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: p.stock <= 0 ? "not-allowed" : "pointer",
+                        opacity: p.stock <= 0 ? 0.45 : 1,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                      }}
+                    >
+                      {isAdded ? (
+                        <><Check size={13} /> Added to Cart</>
+                      ) : p.stock <= 0 ? (
+                        <>Sold Out</>
+                      ) : (
+                        <><ShoppingCart size={13} /> Add to Cart</>
+                      )}
+                    </button>
+                  </div>
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -575,10 +1307,42 @@ export default function StorefrontPage() {
             <span style={{ fontSize: 14, fontWeight: 700, color: "#fff" }}>Powered by Sellora</span>
           </div>
           <p style={{ color: "rgba(255,255,255,0.4)", fontSize: 12, margin: 0 }}>
-            Conversational commerce for MENA · <a href="/" style={{ color: "rgba(255,255,255,0.6)", textDecoration: "none" }}>Create your own store</a>
+            Conversational commerce for MENA · <Link href="/" style={{ color: "rgba(255,255,255,0.6)", textDecoration: "none" }}>Create your own store</Link>
           </p>
         </div>
       </div>
+
+      {/* Floating View Cart Pill when cart has items */}
+      {cartCount > 0 && !cartOpen && (
+        <button
+          type="button"
+          onClick={() => setCartOpen(true)}
+          style={{
+            position: "fixed",
+            bottom: 20,
+            right: 20,
+            zIndex: 900,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "12px 18px",
+            borderRadius: 999,
+            background: "linear-gradient(135deg, #5865F2 0%, #00D2FF 100%)",
+            color: "#fff",
+            border: "none",
+            fontWeight: 700,
+            fontSize: 13,
+            cursor: "pointer",
+            boxShadow: "0 12px 32px rgba(88, 101, 242, 0.45)",
+          }}
+        >
+          <ShoppingCart size={16} />
+          <span>View Cart ({cartCount})</span>
+          <span style={{ opacity: 0.9 }}>· {cartSubtotal.toLocaleString()} {store.currency}</span>
+        </button>
+      )}
+
+      {renderCartDrawer()}
     </div>
   );
 }
@@ -632,6 +1396,59 @@ const primaryBtnStyle = {
   border: "none",
   cursor: "pointer",
   boxShadow: "0 8px 24px -8px rgba(88, 101, 242, 0.5)",
+};
+
+const cartHeaderBtnStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 7,
+  padding: "8px 14px",
+  borderRadius: 10,
+  background: "rgba(88,101,242,0.16)",
+  border: "1px solid rgba(88,101,242,0.35)",
+  color: "#fff",
+  fontSize: 13,
+  fontWeight: 700,
+  cursor: "pointer",
+};
+
+const cartBadgeStyle = {
+  minWidth: 18,
+  height: 18,
+  padding: "0 5px",
+  borderRadius: 999,
+  background: "#5865F2",
+  color: "#fff",
+  fontSize: 11,
+  fontWeight: 800,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+
+const drawerInputStyle = {
+  width: "100%",
+  padding: "10px 12px",
+  borderRadius: 8,
+  background: "rgba(255,255,255,0.05)",
+  border: "1px solid rgba(255,255,255,0.12)",
+  color: "#fff",
+  fontSize: 13,
+  outline: "none",
+  boxSizing: "border-box",
+};
+
+const qtyBtnStyle = {
+  width: 26,
+  height: 26,
+  borderRadius: 6,
+  background: "rgba(255,255,255,0.08)",
+  border: "1px solid rgba(255,255,255,0.1)",
+  color: "#fff",
+  cursor: "pointer",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
 };
 
 const heroBannerStyle = {

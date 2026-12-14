@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Store, Plus, Pencil, Trash2, X, Loader2, CheckCircle,
   AlertCircle, Package, ShoppingBag, MessageCircle, Search,
+  Copy, Check, ExternalLink, Link2,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useCurrentStore } from "@/lib/store-context";
@@ -44,6 +45,42 @@ export default function StoresPage() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(null);
+  const [newlyCreatedStore, setNewlyCreatedStore] = useState(null);
+
+  const getStoreUrl = (slug) => {
+    const cleanSlug = (slug || "").trim();
+    if (!cleanSlug) return "";
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://www.sellorachat.com";
+    return `${origin}/store/${cleanSlug}`;
+  };
+
+  const copyStoreLink = async (slug, key = slug) => {
+    const url = getStoreUrl(slug);
+    if (!url) {
+      showToast("Enter a store name or slug first", "error");
+      return;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = url;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      setCopiedKey(key);
+      showToast("Store link copied to clipboard!");
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2500);
+    } catch {
+      showToast("Failed to copy store link", "error");
+    }
+  };
 
   // Form state
   const [form, setForm] = useState({
@@ -67,7 +104,12 @@ export default function StoresPage() {
     setLoading(false);
   }, [refreshStores]);
 
-  useEffect(() => { fetchStores(); }, [fetchStores]);
+  useEffect(() => {
+    (async () => {
+      await Promise.resolve();
+      await fetchStores();
+    })();
+  }, [fetchStores]);
 
   const openCreateModal = () => {
     setEditStore(null);
@@ -116,12 +158,13 @@ export default function StoresPage() {
 
       const data = await res.json();
       if (res.ok) {
-        showToast(editStore ? "Store updated!" : "Store created!");
+        showToast(editStore ? "Store updated!" : "Store created! Copy your store link below.");
         setShowModal(false);
         fetchStores();
-        // If new store, switch to it
+        // If new store, switch to it and surface its shareable link
         if (!editStore && data.store?.id) {
           switchStore(data.store.id);
+          setNewlyCreatedStore(data.store);
         }
       } else {
         showToast(data.error || "Failed to save store", "error");
@@ -192,6 +235,70 @@ export default function StoresPage() {
           </button>
         </div>
       </div>
+
+      {/* Newly Created Store Share Banner */}
+      {newlyCreatedStore?.slug && (
+        <div
+          style={{
+            marginBottom: "var(--space-lg)",
+            padding: "14px 18px",
+            borderRadius: 12,
+            background: "rgba(99, 102, 241, 0.08)",
+            border: "1px solid rgba(99, 102, 241, 0.28)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+            <Link2 size={18} style={{ color: "var(--accent-primary-light)", flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                {newlyCreatedStore.name} is live! Share your store link:
+              </div>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "var(--text-secondary)",
+                  fontFamily: "monospace",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {getStoreUrl(newlyCreatedStore.slug)}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => copyStoreLink(newlyCreatedStore.slug, `banner-${newlyCreatedStore.id}`)}
+            >
+              {copiedKey === `banner-${newlyCreatedStore.id}` ? <><Check size={14} /> Copied!</> : <><Copy size={14} /> Copy Link</>}
+            </button>
+            <a
+              href={getStoreUrl(newlyCreatedStore.slug)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+              style={{ textDecoration: "none" }}
+            >
+              <ExternalLink size={14} /> Open
+            </a>
+            <button
+              className="topbar-btn"
+              style={{ width: 28, height: 28 }}
+              onClick={() => setNewlyCreatedStore(null)}
+              title="Dismiss"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Search */}
       <div className="filter-bar">
@@ -267,6 +374,62 @@ export default function StoresPage() {
                   )}
                 </div>
                 <div className="product-card-category">{store.industry || store.slug}</div>
+
+                {/* Public Store Link Strip */}
+                {store.slug && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6,
+                      padding: "6px 8px",
+                      marginTop: 8,
+                      borderRadius: 8,
+                      background: "var(--bg-glass)",
+                      border: "1px solid var(--border-subtle)",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: "var(--text-secondary)",
+                        fontFamily: "monospace",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={getStoreUrl(store.slug)}
+                    >
+                      /store/{store.slug}
+                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: 10, padding: "3px 8px", gap: 4 }}
+                        onClick={() => copyStoreLink(store.slug, `card-${store.id}`)}
+                        title="Copy store link"
+                      >
+                        {copiedKey === `card-${store.id}` ? (
+                          <><Check size={11} /> Copied</>
+                        ) : (
+                          <><Copy size={11} /> Copy Link</>
+                        )}
+                      </button>
+                      <a
+                        href={`/store/${store.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="topbar-btn"
+                        style={{ width: 24, height: 24, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                        title="Open storefront"
+                      >
+                        <ExternalLink size={11} />
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 {/* Stats Row */}
                 <div style={{
@@ -364,6 +527,49 @@ export default function StoresPage() {
                 <div style={{ fontSize: 10, color: "var(--text-tertiary)", marginTop: 4 }}>
                   URL-friendly identifier. Auto-generated from name.
                 </div>
+                {form.slug.trim() && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      background: "var(--bg-glass)",
+                      border: "1px solid var(--border-subtle)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                      <Link2 size={13} style={{ color: "var(--accent-primary-light)", flexShrink: 0 }} />
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontFamily: "monospace",
+                          color: "var(--text-secondary)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {getStoreUrl(form.slug)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ fontSize: 11, padding: "4px 10px", flexShrink: 0, gap: 4 }}
+                      onClick={() => copyStoreLink(form.slug, "modal-slug")}
+                    >
+                      {copiedKey === "modal-slug" ? (
+                        <><Check size={12} /> Copied</>
+                      ) : (
+                        <><Copy size={12} /> Copy Link</>
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
