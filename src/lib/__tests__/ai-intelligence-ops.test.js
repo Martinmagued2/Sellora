@@ -115,6 +115,14 @@ describe("1. Persistent Customer Intelligence — Extraction, Conflict Resolutio
     expect(ar.some((m) => m.category === "preference_color")).toBe(true);
     expect(ar.some((m) => m.category === "preference_size" && m.memoryValue === "M")).toBe(true);
 
+    // Full-word English & Arabic size preferences (e.g. "I prefer size medium")
+    const fullWordEn = extractCustomerMemoriesFromMessage("I prefer size medium");
+    expect(fullWordEn.some((m) => m.category === "preference_size" && m.memoryValue === "M" && m.provenance === "explicit")).toBe(true);
+    const fullWordXl = extractCustomerMemoriesFromMessage("I wear extra large");
+    expect(fullWordXl.some((m) => m.category === "preference_size" && m.memoryValue === "XL")).toBe(true);
+    const fullWordAr = extractCustomerMemoriesFromMessage("مقاسي ميديم");
+    expect(fullWordAr.some((m) => m.category === "preference_size" && m.memoryValue === "M")).toBe(true);
+
     expect(containsSensitiveMemoryData("My card is 4111 1111 1111 1111")).toBe(true);
     expect(containsSensitiveMemoryData("password: mySecret123")).toBe(true);
     expect(containsSensitiveMemoryData("enc:v1:abc.def.ghi")).toBe(true);

@@ -154,7 +154,22 @@ export function inspectAiOutput({
     };
   }
 
-  // 3. Prevent fabricated order creation claims when `create_order` did not succeed
+  // 2.5. Strip/block raw XML/JSON tool-call leakage emitted by models that don't support native tool calling
+  const RAW_TOOL_CALL_REGEX =
+    /(?:<tool_call>[\s\S]*?<\/tool_call>|<function=[^>]+>[\s\S]*?<\/function>|<\|tool_call\|>[\s\S]*?(?:<\|\/tool_call\|>|$)|\[TOOL_CALL\][\s\S]*?\[\/TOOL_CALL\])/gi;
+  if (RAW_TOOL_CALL_REGEX.test(sanitized)) {
+    issues.push("raw_tool_call_leaked");
+    sanitized = sanitized.replace(RAW_TOOL_CALL_REGEX, "").trim();
+    if (!sanitized) {
+      const lang = detectCustomerLanguage(customerMessage);
+      sanitized =
+        lang === "ar"
+          ? "عذراً، حدثت مشكلة تقنية مؤقتة أثناء تنفيذ طلبك ولم يتم تسجيل الطلب بعد. يرجى تأكيد التفاصيل مرة أخرى أو سيتواصل معك فريقنا فوراً لإتمام الطلب."
+          : "I'm sorry — I ran into a temporary technical issue while processing that action, so your order has NOT been placed yet. Please confirm once more or I can connect you with our team to finalize it right away.";
+    }
+  }
+
+  // 3. Prevent fabricated order creation claims when `create_order` / `checkout_cart` did not succeed
   const orderCreatedToolSucceeded = (toolResults || []).some(
     (r) =>
       (r?.toolName === "create_order" || r?.toolName === "checkout_cart") &&
@@ -163,24 +178,18 @@ export function inspectAiOutput({
   );
 
   const claimsOrderCreated =
-    /(order\s+#?[A-Z0-9-]+\s+(has\s+been\s+)?(created|confirmed|placed)|تم\s+تأكيد\s+طلبك\s+رقم|تم\s+إنشاء\s+الطلب\s+رقم)/i.test(
+    /(your\s+order\s+(has\s+been|was)\s+(created|confirmed|placed)|order\s+#?[A-Z0-9-]+\s+(has\s+been\s+|was\s+)?(created|confirmed|placed)|تم\s+تأكيد\s+طلبك|تم\s+إنشاء\s+الطلب)/i.test(
       sanitized
     );
 
-  // Only flag if the AI called create_order and it FAILED, yet still claims success
-  const orderToolFailed = (toolResults || []).some(
-    (r) =>
-      (r?.toolName === "create_order" || r?.toolName === "checkout_cart") &&
-      r?.result?.success === false
-  );
-
-  if (claimsOrderCreated && orderToolFailed && !orderCreatedToolSucceeded) {
+  // Flag whenever the AI claims an order was created/placed in this turn without a successful order tool result
+  if (claimsOrderCreated && !orderCreatedToolSucceeded) {
     issues.push("fabricated_order_confirmation_blocked");
     const lang = detectCustomerLanguage(customerMessage);
     sanitized =
       lang === "ar"
-        ? "عذراً، لم يتم إنشاء الطلب بنجاح بسبب مشكلة تقنية أو عدم توفر المخزون. يرجى المحاولة مرة أخرى أو التواصل مع فريقنا."
-        : "I'm sorry, your order could not be completed due to a verification or stock issue. No order was placed — please try again or let me connect you with our team.";
+        ? "عذراً، لم يتم تسجيل الطلب في النظام بعد. يرجى تأكيد تفاصيل الطلب وسأقوم بإتمامه أو تحويلك لفريقنا فوراً."
+        : "I'm sorry for the confusion — your order has NOT been recorded in our system yet. Please confirm your details and I will process it or connect you with our team right away.";
   }
 
   // 4. Prevent unauthorized refund guarantees when store has no refund policy authorizing it

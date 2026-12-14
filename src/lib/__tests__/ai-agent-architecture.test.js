@@ -419,4 +419,27 @@ describe("Sales, Support & Order Tracker Tools — Real Execution, Privacy & Ide
     expect(second.alreadyEscalated).toBe(true);
     expect(mockNotify).toHaveBeenCalledTimes(1);
   });
+
+  it("blocks raw <tool_call> XML leakage and hallucinated order creation when no order tool succeeded", () => {
+    const rawToolLeak = inspectAiOutput({
+      text: '<tool_call> <function=create_order> <parameter=items> [{"name":"Denim Jeans"}] </parameter> </function> </tool_call>',
+      businessName: "Sellora",
+      customerMessage: "Everything looks good",
+      toolResults: [],
+    });
+    expect(rawToolLeak.safe).toBe(false);
+    expect(rawToolLeak.issues).toContain("raw_tool_call_leaked");
+    expect(rawToolLeak.text).not.toContain("<tool_call>");
+    expect(rawToolLeak.text).toMatch(/NOT been placed/i);
+
+    const hallucinatedOrder = inspectAiOutput({
+      text: "Your order was created based on your confirmation.",
+      businessName: "Sellora",
+      customerMessage: "What?",
+      toolResults: [],
+    });
+    expect(hallucinatedOrder.safe).toBe(false);
+    expect(hallucinatedOrder.issues).toContain("fabricated_order_confirmation_blocked");
+    expect(hallucinatedOrder.text).toMatch(/NOT been recorded/i);
+  });
 });

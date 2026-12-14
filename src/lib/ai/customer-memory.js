@@ -117,15 +117,38 @@ export function extractCustomerMemoriesFromMessage(message = "") {
     }
   }
 
-  // 2. Size preferences (clothing XS-XXL or shoe sizes 36-46)
+  // 2. Size preferences (clothing XS-XXL, full words like "medium", Arabic sizes, or shoe sizes 36-46)
+  const SIZE_NORMALIZE = {
+    "extra extra small": "XXS",
+    "extra small": "XS",
+    "x-small": "XS",
+    small: "S",
+    سمول: "S",
+    medium: "M",
+    med: "M",
+    ميديم: "M",
+    وسط: "M",
+    large: "L",
+    لارج: "L",
+    "extra large": "XL",
+    "x-large": "XL",
+    "اكس لارج": "XL",
+    "إكس لارج": "XL",
+    "extra extra large": "XXL",
+    "xx-large": "XXL",
+  };
   const sizeMatch =
-    text.match(/\b(?:my\s+size\s+is|i\s+wear|size)\s*[:=]?\s*(XXS|XS|S|M|L|XL|XXL|2XL|3XL|3[6-9]|4[0-6])\b/i) ||
-    text.match(/(?:مقاسي|مقاس)\s*[:=]?\s*(XS|S|M|L|XL|XXL|3[6-9]|4[0-6])/i);
+    text.match(
+      /\b(?:my\s+size\s+is|i\s+wear|i\s+prefer\s+(?:size\s+)?|prefer\s+size|size)\s*[:=]?\s*(extra\s+extra\s+large|extra\s+extra\s+small|extra\s+small|extra\s+large|xx-large|x-small|x-large|small|medium|med|large|XXS|XS|S|M|L|XL|XXL|2XL|3XL|3[6-9]|4[0-6])\b/i
+    ) ||
+    text.match(/(?:مقاسي|مقاس)\s*[:=]?\s*(اكس\s*لارج|إكس\s*لارج|سمول|ميديم|لارج|وسط|XS|S|M|L|XL|XXL|3[6-9]|4[0-6])/i);
   if (sizeMatch && sizeMatch[1]) {
+    const rawSize = sizeMatch[1].trim().toLowerCase().replace(/\s+/g, " ");
+    const normalizedSize = SIZE_NORMALIZE[rawSize] || sizeMatch[1].trim().toUpperCase();
     extracted.push({
       category: "preference_size",
       memoryKey: "preferred_size",
-      memoryValue: sizeMatch[1].toUpperCase(),
+      memoryValue: normalizedSize,
       provenance: "explicit",
       confidence: isCorrection ? 0.98 : 0.95,
       source: isCorrection ? "customer_correction" : "customer_message",

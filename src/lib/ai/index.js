@@ -600,24 +600,23 @@ export async function generateAIReply({
       // If a key is rate-limited or broken, we record it and the next
       // buildProviderChain() call will skip it automatically.
 
-      // Attempt 1: With tools (for advanced interactions like order creation)
-      // Skip this for OpenRouter free models — they often don't support tool calling
-      // and the error wastes time + rate limit budget.
-      const configuredOpenRouterModel = process.env.OPENROUTER_MODEL || "openrouter/free";
-      const isFreeModel = provider._provider === "openrouter" &&
-        (configuredOpenRouterModel.includes(":free") || configuredOpenRouterModel === "openrouter/free");
-      const skipTools = isFreeModel;
-
-      if (!skipTools) {
-        try {
-          const result = await generateText({
-            model: provider.model,
-            system: fullSystemPrompt,
-            messages: formattedMessages,
-            tools: tools,
-            stopWhen: stepCountIs(plan === "starter" ? 2 : 4),
-          });
-          text = result.text;
+      // Attempt 1: With tools (for order creation, catalog lookup, tracking, etc.)
+      // Always attempt native tool calling first; if a free/routed model rejects
+      // tool schemas or emits raw `<tool_call>` XML text, fall back cleanly to Attempt 2.
+      try {
+        const result = await generateText({
+          model: provider.model,
+          system: fullSystemPrompt,
+          messages: formattedMessages,
+          tools: tools,
+          stopWhen: stepCountIs(plan === "starter" ? 2 : 4),
+        });
+        const candidateText = result.text || "";
+        const leakedRawToolXml = /<tool_call>|<function=[^>]+>/i.test(candidateText);
+        if (leakedRawToolXml) {
+          console.warn(`[generateAIReply] ${provider.name} emitted raw tool XML as text — falling back`);
+        } else {
+          text = candidateText;
           toolCalls = result.toolCalls;
           if (Array.isArray(result.toolResults)) {
             toolResults = result.toolResults;
@@ -631,26 +630,31 @@ export async function generateAIReply({
             break;
           }
           console.warn(`[generateAIReply] ${provider.name} with tools returned empty text`);
-        } catch (providerError) {
-          lastError = providerError;
-          console.warn(`[generateAIReply] ${provider.name} with tools failed: ${providerError.message}`);
-          // ❌ Failure — record it so this key gets deprioritized
-          if (provider._provider !== undefined) recordKeyFailure(provider._provider, provider._keyIndex, providerError);
         }
-      } else {
-        console.log(`[generateAIReply] Skipping tools for ${provider.name} (free model)`);
+      } catch (providerError) {
+        lastError = providerError;
+        console.warn(`[generateAIReply] ${provider.name} with tools failed: ${providerError.message}`);
+        if (provider._provider !== undefined) recordKeyFailure(provider._provider, provider._keyIndex, providerError);
       }
 
-      // Attempt 2: Without tools — guaranteed text response
+      // Attempt 2: Without tools — guaranteed text response, explicitly forbidding fake tool XML or false order creation claims
+      const noToolsSystemPrompt = `${fullSystemPrompt}
+
+═══ IMPORTANT RUNTIME NOTICE ═══
+Automated tool execution is unavailable for this reply.
+- NEVER output <tool_call>, <function=...>, or any XML/JSON tool syntax.
+- NEVER tell the customer that an order was created or confirmed, because no order tool ran.
+- If the customer is confirming an order, acknowledge their details and include [ESCALATE: Customer confirmed order — manual order creation required] so the merchant team can finalize it immediately.`;
+
       try {
         const result = await generateText({
           model: provider.model,
-          system: fullSystemPrompt,
+          system: noToolsSystemPrompt,
           messages: formattedMessages,
           stopWhen: stepCountIs(1),
         });
-        text = result.text;
-        if (text && text.trim()) {
+        if (result.text && result.text.trim() && !/<tool_call>|<function=[^>]+>/i.test(result.text)) {
+          text = result.text;
           usedProvider = provider.name;
           tokenUsage = result.usage || null;
           if (provider._provider !== undefined) recordKeySuccess(provider._provider, provider._keyIndex);
@@ -882,24 +886,32 @@ export async function generateAIReply({
 
     const latencyMs = Date.now() - startedAt;
 
-    // Non-blocking: persist structured customer memories extracted from this message
+    // Persist structured customer memories extracted from this message
+    // Awaited with a short timeout guard so serverless runtimes (Vercel) don't kill the DB write before completion
     if (accountId && customerId && customerMessage) {
       const extractedMemories = extractCustomerMemoriesFromMessage(customerMessage);
       if (extractedMemories.length > 0) {
-        Promise.allSettled(
-          extractedMemories.map((m) =>
-            upsertCustomerMemory({
-              accountId,
-              customerId,
-              category: m.category,
-              memoryKey: m.memoryKey,
-              memoryValue: m.memoryValue,
-              provenance: m.provenance,
-              confidence: m.confidence,
-              source: m.source,
-            })
-          )
-        ).catch(() => {});
+        try {
+          await Promise.race([
+            Promise.allSettled(
+              extractedMemories.map((m) =>
+                upsertCustomerMemory({
+                  accountId,
+                  customerId,
+                  category: m.category,
+                  memoryKey: m.memoryKey,
+                  memoryValue: m.memoryValue,
+                  provenance: m.provenance,
+                  confidence: m.confidence,
+                  source: m.source,
+                })
+              )
+            ),
+            new Promise((resolve) => setTimeout(resolve, 2000)),
+          ]);
+        } catch (memErr) {
+          console.warn("[generateAIReply] Customer memory persistence warning:", memErr?.message);
+        }
       }
     }
 
@@ -917,43 +929,50 @@ export async function generateAIReply({
     const traceErr = lastError && !usedProvider ? classifyAgentError(lastError.message) : null;
 
     if (accountId) {
-      recordAgentExecutionTrace({
-        accountId,
-        conversationId,
-        customerId,
-        idempotencyKey: platformMessageId ? `trace:${platformMessageId}` : null,
-        channel,
-        agentName: activeAgent,
-        routerIntent: intent,
-        routingSource: routingResult?.routingSource || "deterministic",
-        handoffFrom: routingResult?.handoff?.switched ? routingResult.handoff.from : null,
-        handoffTo: routingResult?.handoff?.switched ? routingResult.handoff.to : null,
-        provider: usedProvider || "fallback",
-        latencyMs,
-        tokenUsage,
-        toolLogs: formattedToolLogs,
-        escalated: needsHumanAttention,
-        escalationReason,
-        orderCreated: Boolean(orderResult),
-        orderId: orderResult?.result?.order_id || null,
-        orderRevenue: Number(orderResult?.result?.total) || 0,
-        couponUsed: Boolean(orderResult?.result?.discount_amount > 0),
-        resolutionStatus: needsHumanAttention ? "escalated" : traceErr ? "error" : "resolved",
-        errorCategory: traceErr?.category || (outputIssues.length > 0 ? "security_block" : null),
-        errorSeverity: traceErr?.severity || (outputIssues.length > 0 ? "warning" : null),
-        errorMessage: traceErr ? lastError.message : null,
-        timeline: [
-          { step: "message_received", at: new Date(startedAt).toISOString() },
-          { step: "routed", agent: activeAgent, intent, source: routingResult?.routingSource || "deterministic" },
-          ...(routingResult?.handoff?.switched
-            ? [{ step: "handoff", from: routingResult.handoff.from, to: routingResult.handoff.to }]
-            : []),
-          { step: "context_loaded", memoriesCount: sharedContext.memories?.length || 0 },
-          ...formattedToolLogs.map((t) => ({ step: "tool_executed", tool: t.toolName, status: t.status })),
-          ...(needsHumanAttention ? [{ step: "escalated", reason: escalationReason }] : []),
-          { step: "reply_generated", provider: usedProvider || "fallback", latencyMs },
-        ],
-      }).catch(() => {});
+      try {
+        await Promise.race([
+          recordAgentExecutionTrace({
+            accountId,
+            conversationId,
+            customerId,
+            idempotencyKey: platformMessageId ? `trace:${platformMessageId}` : null,
+            channel,
+            agentName: activeAgent,
+            routerIntent: intent,
+            routingSource: routingResult?.routingSource || "deterministic",
+            handoffFrom: routingResult?.handoff?.switched ? routingResult.handoff.from : null,
+            handoffTo: routingResult?.handoff?.switched ? routingResult.handoff.to : null,
+            provider: usedProvider || "fallback",
+            latencyMs,
+            tokenUsage,
+            toolLogs: formattedToolLogs,
+            escalated: needsHumanAttention,
+            escalationReason,
+            orderCreated: Boolean(orderResult),
+            orderId: orderResult?.result?.order_id || null,
+            orderRevenue: Number(orderResult?.result?.total) || 0,
+            couponUsed: Boolean(orderResult?.result?.discount_amount > 0),
+            resolutionStatus: needsHumanAttention ? "escalated" : traceErr ? "error" : "resolved",
+            errorCategory: traceErr?.category || (outputIssues.length > 0 ? "security_block" : null),
+            errorSeverity: traceErr?.severity || (outputIssues.length > 0 ? "warning" : null),
+            errorMessage: traceErr ? lastError.message : null,
+            timeline: [
+              { step: "message_received", at: new Date(startedAt).toISOString() },
+              { step: "routed", agent: activeAgent, intent, source: routingResult?.routingSource || "deterministic" },
+              ...(routingResult?.handoff?.switched
+                ? [{ step: "handoff", from: routingResult.handoff.from, to: routingResult.handoff.to }]
+                : []),
+              { step: "context_loaded", memoriesCount: sharedContext.memories?.length || 0 },
+              ...formattedToolLogs.map((t) => ({ step: "tool_executed", tool: t.toolName, status: t.status })),
+              ...(needsHumanAttention ? [{ step: "escalated", reason: escalationReason }] : []),
+              { step: "reply_generated", provider: usedProvider || "fallback", latencyMs },
+            ],
+          }),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      } catch (traceSaveErr) {
+        console.warn("[generateAIReply] Execution trace persistence warning:", traceSaveErr?.message);
+      }
     }
 
     console.log("[generateAIReply] Telemetry:", JSON.stringify({
