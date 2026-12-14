@@ -388,7 +388,7 @@ export default function AbandonedCartsPage() {
                           </div>
                           <div>
                             <div style={{ fontWeight: 600, fontSize: "var(--font-size-sm)" }}>
-                              {cart.customer?.name || "Unknown"}
+                              {cart.customer?.name || (cart.channel === "storefront" ? "Storefront Visitor" : "Unknown")}
                             </div>
                             {cart.customer?.email && (
                               <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>
@@ -424,7 +424,7 @@ export default function AbandonedCartsPage() {
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6 }} onClick={(e) => e.stopPropagation()}>
-                          {(cart.status === "abandoned" || cart.status === "reminded") && (
+                          {(cart.status === "abandoned" || cart.status === "reminded") && cart.conversation_id && (
                             <button
                               className="btn btn-primary btn-sm"
                               style={{ fontSize: 11, padding: "4px 10px" }}
