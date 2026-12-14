@@ -7,6 +7,8 @@ import { getSalesAgentPrompt, getSupportAgentPrompt, getOrderTrackerAgentPrompt,
 import { loadSharedBusinessContext, formatBusinessContextForPrompt } from "./context";
 import { buildSecurityRefusal, inspectAiOutput, detectCustomerLanguage } from "./security";
 import { escalateToHuman } from "./reply-helpers";
+import { extractCustomerMemoriesFromMessage, upsertCustomerMemory } from "./customer-memory";
+import { recordAgentExecutionTrace, classifyAgentError } from "./observability";
 import { getZAIConfig } from "./z-ai-config";
 import { buildFullProviderChain, recordKeyFailure, recordKeySuccess, getProviderChainSummary } from "./provider-chain";
 import { getPlanLimits } from "@/lib/plan-limits";
@@ -266,6 +268,8 @@ export async function generateAIReply({
   businessName = "My Store",
   conversationHistory = [],
   plan = "starter",
+  channel = "unknown",
+  platformMessageId = null,
 }) {
   try {
     const startedAt = Date.now();
@@ -877,6 +881,81 @@ export async function generateAIReply({
     confidence = Math.max(0, Math.min(100, confidence));
 
     const latencyMs = Date.now() - startedAt;
+
+    // Non-blocking: persist structured customer memories extracted from this message
+    if (accountId && customerId && customerMessage) {
+      const extractedMemories = extractCustomerMemoriesFromMessage(customerMessage);
+      if (extractedMemories.length > 0) {
+        Promise.allSettled(
+          extractedMemories.map((m) =>
+            upsertCustomerMemory({
+              accountId,
+              customerId,
+              category: m.category,
+              memoryKey: m.memoryKey,
+              memoryValue: m.memoryValue,
+              provenance: m.provenance,
+              confidence: m.confidence,
+              source: m.source,
+            })
+          )
+        ).catch(() => {});
+      }
+    }
+
+    // Non-blocking: record unified execution trace + redacted tool logs (powers Analytics & Observability)
+    const orderResult = (toolResults || []).find(
+      (r) => (r?.toolName === "create_order" || r?.toolName === "checkout_cart") && r?.result?.success === true
+    );
+    const formattedToolLogs = (toolResults || []).map((r) => ({
+      toolName: r?.toolName || "unknown",
+      status: r?.result?.success === false ? "error" : "success",
+      args: r?.args || {},
+      result: r?.result || {},
+      errorCategory: r?.result?.success === false ? "tool_failure" : null,
+    }));
+    const traceErr = lastError && !usedProvider ? classifyAgentError(lastError.message) : null;
+
+    if (accountId) {
+      recordAgentExecutionTrace({
+        accountId,
+        conversationId,
+        customerId,
+        idempotencyKey: platformMessageId ? `trace:${platformMessageId}` : null,
+        channel,
+        agentName: activeAgent,
+        routerIntent: intent,
+        routingSource: routingResult?.routingSource || "deterministic",
+        handoffFrom: routingResult?.handoff?.switched ? routingResult.handoff.from : null,
+        handoffTo: routingResult?.handoff?.switched ? routingResult.handoff.to : null,
+        provider: usedProvider || "fallback",
+        latencyMs,
+        tokenUsage,
+        toolLogs: formattedToolLogs,
+        escalated: needsHumanAttention,
+        escalationReason,
+        orderCreated: Boolean(orderResult),
+        orderId: orderResult?.result?.order_id || null,
+        orderRevenue: Number(orderResult?.result?.total) || 0,
+        couponUsed: Boolean(orderResult?.result?.discount_amount > 0),
+        resolutionStatus: needsHumanAttention ? "escalated" : traceErr ? "error" : "resolved",
+        errorCategory: traceErr?.category || (outputIssues.length > 0 ? "security_block" : null),
+        errorSeverity: traceErr?.severity || (outputIssues.length > 0 ? "warning" : null),
+        errorMessage: traceErr ? lastError.message : null,
+        timeline: [
+          { step: "message_received", at: new Date(startedAt).toISOString() },
+          { step: "routed", agent: activeAgent, intent, source: routingResult?.routingSource || "deterministic" },
+          ...(routingResult?.handoff?.switched
+            ? [{ step: "handoff", from: routingResult.handoff.from, to: routingResult.handoff.to }]
+            : []),
+          { step: "context_loaded", memoriesCount: sharedContext.memories?.length || 0 },
+          ...formattedToolLogs.map((t) => ({ step: "tool_executed", tool: t.toolName, status: t.status })),
+          ...(needsHumanAttention ? [{ step: "escalated", reason: escalationReason }] : []),
+          { step: "reply_generated", provider: usedProvider || "fallback", latencyMs },
+        ],
+      }).catch(() => {});
+    }
+
     console.log("[generateAIReply] Telemetry:", JSON.stringify({
       agent: activeAgent,
       routingSource: routingResult?.routingSource || "unknown",

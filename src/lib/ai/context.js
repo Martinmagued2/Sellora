@@ -16,6 +16,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData } from "./security";
+import { retrieveRelevantCustomerMemories, formatMemoriesForPrompt } from "./customer-memory";
 
 const MERCHANT_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 const merchantStaticCache = new Map();
@@ -76,12 +77,13 @@ async function loadMerchantStaticData(accountId) {
       .eq("is_active", true)
       .order("created_at", { ascending: false })
       .limit(15),
-    supabase
-      .from("social_haggle_settings")
-      .select("is_enabled, max_discount_pct, min_margin_pct, personality_style")
-      .eq("store_id", accountId)
-      .maybeSingle()
-      .catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from("social_haggle_settings")
+        .select("is_enabled, max_discount_pct, min_margin_pct, personality_style")
+        .eq("store_id", accountId)
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
   ]);
 
   const data = {
@@ -120,7 +122,7 @@ export async function loadSharedBusinessContext({
   const needsCatalog = agent === "sales";
   const catalogLimit = 30; // Keep prompt compact; search_products handles larger catalogs
 
-  const [staticData, productsRes, customerRes, ordersRes] = await Promise.all([
+  const [staticData, productsRes, customerRes, ordersRes, memories] = await Promise.all([
     loadMerchantStaticData(accountId),
     needsCatalog
       ? supabase
@@ -149,6 +151,9 @@ export async function loadSharedBusinessContext({
           .order("created_at", { ascending: false })
           .limit(5)
       : Promise.resolve({ data: [] }),
+    customerId
+      ? retrieveRelevantCustomerMemories({ accountId, customerId, agent, limit: agent === "sales" ? 8 : 5 })
+      : Promise.resolve([]),
   ]);
 
   const account = staticData.account || {};
@@ -173,6 +178,7 @@ export async function loadSharedBusinessContext({
     haggle: staticData.haggle,
     customer,
     recentOrders,
+    memories: Array.isArray(memories) ? memories : [],
   };
 }
 
@@ -242,6 +248,11 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
       }
     }
     parts.push(block);
+  }
+
+  // 3b. Persistent Structured Customer Memories (agent-scoped, provenance-labeled)
+  if (Array.isArray(ctx.memories) && ctx.memories.length > 0) {
+    parts.push(formatMemoriesForPrompt(ctx.memories));
   }
 
   // 4. Store Policies

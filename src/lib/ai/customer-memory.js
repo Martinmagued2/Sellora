@@ -1,0 +1,385 @@
+/**
+ * Persistent Customer Intelligence & Structured Memory Service
+ *
+ * Capabilities:
+ *  - Structured memory records with category, key, value, provenance
+ *    (`explicit` | `observed` | `inferred`), confidence (0..1), source, and TTL.
+ *  - Conflict resolution: explicit customer statements & corrections supersede
+ *    inferred/older preferences; low-confidence inferences NEVER overwrite explicit facts.
+ *  - Strict tenant isolation (`account_id`) & customer ownership (`customer_id`).
+ *  - Blocks storage of passwords, tokens, credit cards, CVVs, or API keys.
+ *  - Selective, agent-scoped retrieval integrated into Shared Business Context.
+ */
+
+import { createClient } from "@supabase/supabase-js";
+import { sanitizeUntrustedData, detectCustomerLanguage } from "./security";
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    _supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY
+    );
+  }
+  return _supabase;
+}
+
+export const MEMORY_CATEGORIES = [
+  "preference_category",
+  "preference_color",
+  "preference_size",
+  "preference_style",
+  "preference_budget",
+  "preference_language",
+  "purchase_pattern",
+  "product_interest",
+  "unresolved_issue",
+  "complaint_history",
+  "conversation_fact",
+];
+
+const AGENT_MEMORY_CATEGORIES = {
+  sales: [
+    "preference_category",
+    "preference_color",
+    "preference_size",
+    "preference_style",
+    "preference_budget",
+    "preference_language",
+    "purchase_pattern",
+    "product_interest",
+  ],
+  support: [
+    "unresolved_issue",
+    "complaint_history",
+    "preference_language",
+    "conversation_fact",
+  ],
+  order_tracking: [
+    "preference_language",
+    "unresolved_issue",
+  ],
+};
+
+const PROVENANCE_RANK = {
+  inferred: 1,
+  observed: 2,
+  explicit: 3,
+};
+
+const SENSITIVE_VALUE_PATTERNS = [
+  /\b(?:\d[ -]*?){13,19}\b/, // Credit card numbers
+  /\b(cvv|cvc|pin|password|passcode|otp)\s*[:=]?\s*\S+/i,
+  /enc:v1:[A-Za-z0-9+/=._-]+/,
+  /\b(sk-[A-Za-z0-9_-]{16,}|EAA[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{15,}\.)/,
+];
+
+/**
+ * Reject secrets, passwords, tokens, or payment card numbers from ever entering customer memory.
+ */
+export function containsSensitiveMemoryData(value) {
+  const text = String(value || "");
+  return SENSITIVE_VALUE_PATTERNS.some((p) => p.test(text));
+}
+
+/**
+ * Deterministic extractor for explicit customer preferences & corrections (0 LLM calls).
+ * Handles English, Arabic (Egyptian + MSA), and French.
+ */
+export function extractCustomerMemoriesFromMessage(message = "") {
+  const text = String(message || "").trim();
+  if (!text || containsSensitiveMemoryData(text)) return [];
+
+  const extracted = [];
+  const isCorrection =
+    /\b(actually|instead|not\s+\w+\s+anymore|changed\s+my|correction|prefer\s+.+\s+now)\b|(لا\s+مش|غيرت|بدل|مش\s+.+\s+دلوقتي)/i.test(
+      text
+    );
+
+  // 1. Color preferences
+  const colorMap = [
+    { regex: /\b(prefer|like|love|want|wear)\b[^.?!]{0,30}\b(black|white|navy|blue|red|green|beige|grey|gray|brown|pink|olive)\b/i, group: 2 },
+    { regex: /(بحب|بفضل|عايز|عايزة)\s+(اللون\s+)?(الأسود|اسود|الأبيض|ابيض|كحلي|أزرق|ازرق|أحمر|احمر|أخضر|اخضر|بيج|رمادي|بني)/, group: 3 },
+  ];
+  for (const { regex, group } of colorMap) {
+    const m = text.match(regex);
+    if (m && m[group]) {
+      extracted.push({
+        category: "preference_color",
+        memoryKey: "preferred_color",
+        memoryValue: m[group].toLowerCase(),
+        provenance: "explicit",
+        confidence: isCorrection ? 0.98 : 0.95,
+        source: isCorrection ? "customer_correction" : "customer_message",
+      });
+      break;
+    }
+  }
+
+  // 2. Size preferences (clothing XS-XXL or shoe sizes 36-46)
+  const sizeMatch =
+    text.match(/\b(?:my\s+size\s+is|i\s+wear|size)\s*[:=]?\s*(XXS|XS|S|M|L|XL|XXL|2XL|3XL|3[6-9]|4[0-6])\b/i) ||
+    text.match(/(?:مقاسي|مقاس)\s*[:=]?\s*(XS|S|M|L|XL|XXL|3[6-9]|4[0-6])/i);
+  if (sizeMatch && sizeMatch[1]) {
+    extracted.push({
+      category: "preference_size",
+      memoryKey: "preferred_size",
+      memoryValue: sizeMatch[1].toUpperCase(),
+      provenance: "explicit",
+      confidence: isCorrection ? 0.98 : 0.95,
+      source: isCorrection ? "customer_correction" : "customer_message",
+    });
+  }
+
+  // 3. Budget preferences
+  const budgetMatch =
+    text.match(/\b(?:budget\s+(?:is|around|under)|under|max(?:imum)?)\s*(\d{2,6})\s*(EGP|USD|SAR|AED|جنيه)?\b/i) ||
+    text.match(/(?:ميزانيتي|في\s+حدود|بحد\s+أقصى)\s*(\d{2,6})\s*(جنيه|EGP)?/i);
+  if (budgetMatch && budgetMatch[1]) {
+    const amount = budgetMatch[1];
+    const unit = budgetMatch[2] || "EGP";
+    extracted.push({
+      category: "preference_budget",
+      memoryKey: "budget_ceiling",
+      memoryValue: `${amount} ${unit}`,
+      provenance: "explicit",
+      confidence: isCorrection ? 0.98 : 0.92,
+      source: isCorrection ? "customer_correction" : "customer_message",
+    });
+  }
+
+  // 4. Language preference (observed from message)
+  if (text.length >= 6) {
+    const lang = detectCustomerLanguage(text);
+    extracted.push({
+      category: "preference_language",
+      memoryKey: "communication_language",
+      memoryValue: lang,
+      provenance: "observed",
+      confidence: 0.85,
+      source: "customer_message",
+    });
+  }
+
+  return extracted;
+}
+
+/**
+ * Upsert a structured customer memory with conflict resolution & provenance priority.
+ *
+ * Conflict rules:
+ *  - An `inferred` memory NEVER overwrites an existing `explicit` or `observed` memory.
+ *  - A higher-or-equal provenance update with a new value marks the old memory `superseded`
+ *    and creates the new active record.
+ *  - Identical value refreshes `updated_at` and raises confidence to max(old, new).
+ */
+export async function upsertCustomerMemory({
+  accountId,
+  customerId,
+  category,
+  memoryKey,
+  memoryValue,
+  provenance = "inferred",
+  confidence = 0.8,
+  source = "customer_message",
+  expiresAt = null,
+}) {
+  if (!accountId || !customerId) {
+    return { success: false, error: "accountId and customerId are required" };
+  }
+  if (!MEMORY_CATEGORIES.includes(category)) {
+    return { success: false, error: `Invalid memory category: ${category}` };
+  }
+  if (!memoryKey || !memoryValue) {
+    return { success: false, error: "memoryKey and memoryValue are required" };
+  }
+  if (containsSensitiveMemoryData(memoryValue)) {
+    return { success: false, blocked: true, error: "Sensitive credentials/PII cannot be stored in customer memory" };
+  }
+
+  const safeValue = sanitizeUntrustedData(memoryValue, 250);
+  const safeKey = sanitizeUntrustedData(memoryKey, 80).toLowerCase().replace(/\s+/g, "_");
+  const clampedConfidence = Math.max(0, Math.min(1, Number(confidence) || 0.8));
+
+  const supabase = getSupabase();
+
+  // Check existing active memory for this exact (account, customer, category, key)
+  const { data: existing, error: fetchErr } = await supabase
+    .from("customer_memories")
+    .select("id, memory_value, provenance, confidence, expires_at")
+    .eq("account_id", accountId)
+    .eq("customer_id", customerId)
+    .eq("category", category)
+    .eq("memory_key", safeKey)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (fetchErr) {
+    return { success: false, error: fetchErr.message };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (existing) {
+    const existingNorm = String(existing.memory_value || "").trim().toLowerCase();
+    const nextNorm = safeValue.trim().toLowerCase();
+
+    // Same value → refresh timestamp & strengthen confidence
+    if (existingNorm === nextNorm) {
+      const mergedProvenance =
+        (PROVENANCE_RANK[provenance] || 1) > (PROVENANCE_RANK[existing.provenance] || 1)
+          ? provenance
+          : existing.provenance;
+      const mergedConfidence = Math.max(Number(existing.confidence) || 0, clampedConfidence);
+
+      const { data: updated, error: updErr } = await supabase
+        .from("customer_memories")
+        .update({
+          provenance: mergedProvenance,
+          confidence: mergedConfidence,
+          source,
+          expires_at: expiresAt ?? existing.expires_at,
+          updated_at: nowIso,
+        })
+        .eq("id", existing.id)
+        .eq("account_id", accountId)
+        .select("*")
+        .single();
+
+      if (updErr) return { success: false, error: updErr.message };
+      return { success: true, action: "refreshed", memory: updated };
+    }
+
+    // Conflicting value → enforce provenance hierarchy
+    const existingRank = PROVENANCE_RANK[existing.provenance] || 1;
+    const incomingRank = PROVENANCE_RANK[provenance] || 1;
+
+    if (incomingRank < existingRank) {
+      return {
+        success: true,
+        action: "preserved_higher_provenance",
+        conflictResolution: `Preserved ${existing.provenance} memory over ${provenance}`,
+        memory: existing,
+      };
+    }
+
+    // Supersede older conflicting memory
+    await supabase
+      .from("customer_memories")
+      .update({ status: "superseded", updated_at: nowIso })
+      .eq("id", existing.id)
+      .eq("account_id", accountId);
+  }
+
+  const { data: created, error: insErr } = await supabase
+    .from("customer_memories")
+    .insert({
+      account_id: accountId,
+      customer_id: customerId,
+      category,
+      memory_key: safeKey,
+      memory_value: safeValue,
+      provenance,
+      confidence: clampedConfidence,
+      source,
+      status: "active",
+      expires_at: expiresAt,
+      updated_at: nowIso,
+    })
+    .select("*")
+    .single();
+
+  if (insErr) return { success: false, error: insErr.message };
+  return {
+    success: true,
+    action: existing ? "superseded_and_created" : "created",
+    memory: created,
+  };
+}
+
+/**
+ * Retrieve ONLY the active, non-expired customer memories relevant to the active agent.
+ * Strictly tenant- and customer-scoped.
+ */
+export async function retrieveRelevantCustomerMemories({
+  accountId,
+  customerId,
+  agent = "sales",
+  limit = 8,
+}) {
+  if (!accountId || !customerId) return [];
+
+  try {
+    const allowedCategories = AGENT_MEMORY_CATEGORIES[agent] || AGENT_MEMORY_CATEGORIES.sales;
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await getSupabase()
+      .from("customer_memories")
+      .select("id, category, memory_key, memory_value, provenance, confidence, source, expires_at, updated_at")
+      .eq("account_id", accountId)
+      .eq("customer_id", customerId)
+      .eq("status", "active")
+      .in("category", allowedCategories)
+      .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+      .order("confidence", { ascending: false })
+      .limit(limit);
+
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Soft-delete a customer memory (strictly tenant-scoped).
+ */
+export async function deleteCustomerMemory({ accountId, memoryId }) {
+  if (!accountId || !memoryId) {
+    return { success: false, error: "accountId and memoryId are required" };
+  }
+
+  const { error } = await getSupabase()
+    .from("customer_memories")
+    .update({ status: "deleted", updated_at: new Date().toISOString() })
+    .eq("id", memoryId)
+    .eq("account_id", accountId);
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
+/**
+ * Purge expired memories for a merchant (retention enforcement).
+ */
+export async function purgeExpiredMemories(accountId) {
+  if (!accountId) return { success: false, purged: 0 };
+  const nowIso = new Date().toISOString();
+  const { data, error } = await getSupabase()
+    .from("customer_memories")
+    .update({ status: "deleted", updated_at: nowIso })
+    .eq("account_id", accountId)
+    .eq("status", "active")
+    .lte("expires_at", nowIso)
+    .select("id");
+
+  if (error) return { success: false, purged: 0, error: error.message };
+  return { success: true, purged: data?.length || 0 };
+}
+
+/**
+ * Format retrieved structured memories for Shared Business Context prompt injection.
+ * Explicitly distinguishes `explicit`, `observed`, and `inferred` provenance.
+ */
+export function formatMemoriesForPrompt(memories = []) {
+  if (!Array.isArray(memories) || memories.length === 0) return "";
+
+  let block = `\n\n═══ PERSISTENT CUSTOMER INTELLIGENCE (${memories.length} verified memories) ═══\n`;
+  block += `CRITICAL: Respect provenance labels. NEVER state an [inferred] preference as something the customer explicitly told you; use it gently to tailor suggestions.\n`;
+  for (const m of memories) {
+    const safeVal = sanitizeUntrustedData(m.memory_value, 180);
+    block += `• [${m.provenance}] ${m.category} (${m.memory_key}): ${safeVal} (confidence: ${Math.round((Number(m.confidence) || 0.8) * 100)}%)\n`;
+  }
+  return block;
+}

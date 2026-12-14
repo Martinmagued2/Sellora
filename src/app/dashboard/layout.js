@@ -114,6 +114,7 @@ const sidebarLinks = [
     sectionKey: "nav_section_ai",
     section: "AI & Automation",
     links: [
+      { href: "/dashboard/ai-operations", icon: BarChart3, labelKey: "nav_ai_operations", label: "AI Operations" },
       { href: "/dashboard/ai-safety", icon: Shield, labelKey: "nav_ai_safety", label: "AI Safety & Quality" },
       { href: "/dashboard/ai-personality", icon: Sparkles, labelKey: "nav_ai_personality", label: "AI Personality" },
       { href: "/dashboard/flows", icon: Zap, labelKey: "nav_flows", label: "Flow Builder" },
