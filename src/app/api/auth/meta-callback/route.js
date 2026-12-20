@@ -9,6 +9,7 @@ import {
   exchangeInstagramCodeForToken,
   inspectMetaToken,
   validateSystemUserAccessToken,
+  validateSafeTokenReplacement,
   discoverAssignedInstagramAccounts,
   checkInstagramWebhookSubscription,
   persistInstagramConnection,
@@ -128,8 +129,10 @@ export async function GET(request) {
     });
   }
 
-  // Parse the legacy state for Messenger: "facebook_{accountId}"
-  const [platform, ...accountIdParts] = state.split("_");
+  // Parse the legacy state for Messenger: "facebook_{accountId}" or opt-in "facebookcomments_{accountId}"
+  const [rawPlatform, ...accountIdParts] = state.split("_");
+  const isFacebookCommentsReconnect = rawPlatform === "facebookcomments";
+  const platform = isFacebookCommentsReconnect ? "facebook" : rawPlatform;
   const accountId = accountIdParts.join("_");
 
   // SECURITY: Require authenticated session. Do NOT skip the check when
@@ -599,6 +602,27 @@ export async function GET(request) {
       console.warn("[META-CALLBACK] Duplicate check error (non-fatal):", dupCheckErr.message);
     }
 
+    // ─── Step 5: Safe Token Replacement Check for Opt-In Facebook Comments Reconnect ───
+    if (isFacebookCommentsReconnect) {
+      const tokenCheck = await inspectMetaToken({
+        inputToken: longLivedToken,
+        appId: META_APP_ID,
+        appSecret: META_APP_SECRET,
+      });
+      const safety = validateSafeTokenReplacement({
+        inspection: tokenCheck,
+        requiredBaseScopes: ["pages_show_list", "pages_messaging", "pages_manage_metadata", "pages_read_engagement"],
+        requiredAddedScopes: ["pages_read_user_content", "pages_manage_engagement"],
+        expectedAppId: META_APP_ID,
+      });
+      if (!safety.safe) {
+        console.warn("[META-CALLBACK] Unsafe FB comments reconnect rejected (existing token preserved):", safety.message);
+        return NextResponse.redirect(
+          redirectUrl(`/dashboard/settings?tab=channels&error=${encodeURIComponent(safety.error)}`)
+        );
+      }
+    }
+
     // ─── Step 5: Always connect Facebook Messenger ───
     const { error: fbUpdateError } = await supabase
       .from("accounts")
@@ -616,11 +640,14 @@ export async function GET(request) {
       console.log(`[META-CALLBACK] Facebook connected: ${pageName}`);
     }
 
-    // ─── Step 5b: Subscribe the Page to Meta Webhooks (CRITICAL for live DMs) ───
+    // ─── Step 5b: Subscribe the Page to Meta Webhooks (CRITICAL for live DMs + optional feed) ───
     try {
-      console.log(`[META-CALLBACK] Subscribing page ${pageId} to Meta Webhooks...`);
+      const subscribedFields = isFacebookCommentsReconnect
+        ? "messages,messaging_postbacks,message_deliveries,message_reads,feed"
+        : "messages,messaging_postbacks,message_deliveries,message_reads";
+      console.log(`[META-CALLBACK] Subscribing page ${pageId} to Meta Webhooks (${subscribedFields})...`);
       const subRes = await fetch(
-        `${META_API_URL}/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_deliveries,message_reads&access_token=${pageAccessToken}`,
+        `${META_API_URL}/${pageId}/subscribed_apps?subscribed_fields=${subscribedFields}&access_token=${pageAccessToken}`,
         { method: "POST" }
       );
       const subData = await subRes.json();

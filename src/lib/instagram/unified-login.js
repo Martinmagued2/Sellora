@@ -29,6 +29,55 @@ export const INSTAGRAM_REQUIRED_PERMISSIONS = [
   "instagram_manage_messages",
 ];
 
+export const INSTAGRAM_COMMENT_PERMISSION = "instagram_manage_comments";
+
+/**
+ * Verify whether a replacement token is safe to overwrite an existing working token.
+ * Rejects any token that is invalid, missing baseline messaging permissions, or missing
+ * required comment permissions (never silently downgrades a working token).
+ */
+export function validateSafeTokenReplacement({
+  inspection,
+  requiredBaseScopes = [],
+  requiredAddedScopes = [],
+  expectedAppId = null,
+} = {}) {
+  if (!inspection?.ok || !inspection?.data?.isValid) {
+    return {
+      safe: false,
+      error: "invalid_replacement_token",
+      message: "Replacement token could not be verified via /debug_token; existing token preserved.",
+    };
+  }
+  if (expectedAppId && inspection.data.appId && String(inspection.data.appId) !== String(expectedAppId)) {
+    return {
+      safe: false,
+      error: "app_id_mismatch",
+      message: "Replacement token belongs to a different Meta App; existing token preserved.",
+    };
+  }
+  const granted = Array.isArray(inspection.data.scopes) ? inspection.data.scopes : [];
+  if (granted.length === 0) {
+    return {
+      safe: false,
+      error: "unverifiable_scopes",
+      message: "Could not verify granted scopes on replacement token; existing token preserved.",
+    };
+  }
+  const requiredAll = [...new Set([...requiredBaseScopes, ...requiredAddedScopes])];
+  const missing = requiredAll.filter((s) => !granted.includes(s));
+  if (missing.length > 0) {
+    return {
+      safe: false,
+      error: "insufficient_replacement_scopes",
+      missingScopes: missing,
+      grantedScopes: granted,
+      message: `Replacement token is missing required permissions (${missing.join(", ")}); existing working token was preserved untouched.`,
+    };
+  }
+  return { safe: true, grantedScopes: granted };
+}
+
 export const INSTAGRAM_WEBHOOK_FIELDS = [
   "messages",
   "messaging_postbacks",

@@ -22,6 +22,7 @@ import ImageUploader from "../components/ImageUploader";
 import EmptyState from "../components/EmptyState";
 import ConversationSearch from "../components/ConversationSearch";
 import ConversationControls from "../components/ConversationControls";
+import CommentsPanel from "./components/CommentsPanel";
 
 // ─── Intent badge config ───
 const INTENT_CONFIG = {
@@ -126,6 +127,20 @@ export default function ConversationsPage() {
 
   // Channel filter
   const [channelFilter, setChannelFilter] = useState("all");
+
+  // Inbox mode: "dms" (default, existing DM experience) | "comments" (IG & FB Public Comments)
+  const [inboxTab, setInboxTab] = useState("dms");
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "comments") {
+        (async () => {
+          await Promise.resolve();
+          setInboxTab("comments");
+        })();
+      }
+    }
+  }, []);
 
   // Assignee filter: "all" | "me" | "unassigned" | "others"
   // Agents default to "me" — they only see their assigned conversations
@@ -1050,6 +1065,13 @@ export default function ConversationsPage() {
   //  MOBILE RENDERING
   // ═══════════════════════════════════════════════════════
   if (isMobile) {
+    if (inboxTab === "comments") {
+      return (
+        <div style={{ height: "calc(100vh - 56px)", overflow: "hidden", position: "relative" }}>
+          <CommentsPanel onBackToDMs={() => setInboxTab("dms")} />
+        </div>
+      );
+    }
     return (
       <div style={{ height: "calc(100vh - 56px)", overflow: "hidden", position: "relative" }}>
 
@@ -1060,6 +1082,14 @@ export default function ConversationsPage() {
             <div className="mobile-conv-list-header">
               <h2>Chats</h2>
               <div className="mobile-conv-list-actions">
+                <button
+                  type="button"
+                  onClick={() => setInboxTab("comments")}
+                  title="Public Comments"
+                  style={{ fontSize: 12, fontWeight: 600, padding: "4px 10px", borderRadius: 8, background: "var(--bg-tertiary)", color: "var(--text-primary)", border: "1px solid var(--border-subtle)" }}
+                >
+                  Comments
+                </button>
                 <button onClick={() => setShowMobileSearch(!showMobileSearch)} title="Search">
                   <Search size={20} />
                 </button>
@@ -1917,14 +1947,27 @@ export default function ConversationsPage() {
     >
 
       {/* ═══════ LEFT PANEL: Conversation List ═══════ */}
+      {inboxTab === "comments" ? (
+        <CommentsPanel onBackToDMs={() => setInboxTab("dms")} />
+      ) : (
+      <>
       <div className={`conv-list${mobileChatOpen ? " mobile-hidden" : ""}`}>
         <div className="conv-list-header inbox-v2-list-header">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Inbox</h2>
               <span style={{ fontSize: 11.5, fontWeight: 600, padding: "1px 7px", borderRadius: 6, background: "var(--bg-tertiary)", color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums" }}>
                 {filteredConvs.length}
               </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setInboxTab("comments")}
+                style={{ padding: "3px 8px", fontSize: 11, gap: 4 }}
+                title="View Instagram & Facebook Public Comments"
+              >
+                <MessageSquare size={12} /> Comments
+              </button>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <button
@@ -3029,6 +3072,8 @@ export default function ConversationsPage() {
           </div>
         </div>
       , document.body)}
+      </>
+      )}
     </div>
   );
 }

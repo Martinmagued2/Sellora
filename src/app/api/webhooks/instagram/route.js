@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { parseInstagramWebhook, getUserProfile } from "@/lib/channels/meta";
+import { parseInstagramCommentWebhook } from "@/lib/channels/meta-comments";
+import { processIncomingComment } from "@/lib/channels/comment-processor";
 import { processIncomingMessage } from "@/lib/channels/processor";
 import { createClient } from "@supabase/supabase-js";
 import { verifyMetaSignature } from "@/lib/channels/verify";
@@ -102,14 +104,15 @@ export async function POST(request) {
   }
 
   const parsed = parseInstagramWebhook(body);
+  const parsedComments = parseInstagramCommentWebhook(body);
 
-  if (!parsed || parsed.length === 0) {
+  if ((!parsed || parsed.length === 0) && parsedComments.length === 0) {
     // Could be a read receipt, delivery receipt, etc. — acknowledge it
     return NextResponse.json({ status: "ok" });
   }
 
-  // Process ALL parsed events (handles batched webhooks)
-  for (const event of parsed) {
+  // Process ALL parsed DM/postback events (existing working Instagram DM flow — preserved untouched)
+  for (const event of parsed || []) {
     // Acknowledge read receipts (`messaging_seen`) without creating a chat message
     if (event.type === "read") {
       continue;
@@ -228,6 +231,64 @@ export async function POST(request) {
 
     } catch (err) {
       console.error("[IG-WEBHOOK] Error processing Instagram event:", err.message);
+    }
+  }
+
+  // Process Instagram `comments` webhook events (after HMAC signature validation)
+  for (const commentEvent of parsedComments) {
+    try {
+      const accounts = await findAccountsByInstagramId(getSupabase(), commentEvent.connectedAccountId);
+      if (!accounts || accounts.length === 0) {
+        console.warn("[IG-WEBHOOK] No account found for IG comment account ID:", commentEvent.connectedAccountId);
+        continue;
+      }
+
+      const account = accounts.find((a) => a.instagram_access_token) || accounts[0];
+      const igAccessToken = account?.instagram_access_token
+        ? decryptToken(account.instagram_access_token)
+        : null;
+
+      // Also fetch instagram_handle for business-authored own-reply verification
+      const { data: handleRow } = await getSupabase()
+        .from("accounts")
+        .select("instagram_handle")
+        .eq("id", account.id)
+        .maybeSingle();
+
+      const lease = await claimWebhookEvent({
+        provider: "instagram_comment",
+        externalEventId: commentEvent.externalEventId,
+        accountId: account.id,
+        payload: {
+          channel: "instagram",
+          commentId: commentEvent.commentId,
+          mediaId: commentEvent.mediaId,
+          verb: commentEvent.verb,
+          entryTime: commentEvent.entryTime,
+        },
+      });
+
+      if (!lease.claimed) {
+        continue;
+      }
+
+      try {
+        await processIncomingComment({
+          accountId: account.id,
+          account: { ...account, instagram_handle: handleRow?.instagram_handle || null },
+          event: commentEvent,
+          accessToken: igAccessToken,
+        });
+        await completeWebhookEvent(lease.eventId);
+      } catch (procErr) {
+        await failWebhookEvent(lease.eventId, procErr.message, {
+          attempts: lease.attempts,
+          maxAttempts: lease.maxAttempts,
+        });
+        console.error("[IG-WEBHOOK] Error processing Instagram comment:", procErr.message);
+      }
+    } catch (err) {
+      console.error("[IG-WEBHOOK] Comment outer error:", err.message);
     }
   }
 

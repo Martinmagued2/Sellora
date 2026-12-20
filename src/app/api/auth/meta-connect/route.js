@@ -68,13 +68,21 @@ export async function GET(req) {
   }
 
   // ─── Instagram Unified Login Flow (config_id) ───
+  const enableComments =
+    searchParams.get("enable_comments") === "1" &&
+    process.env.ENABLE_META_COMMENTS_OAUTH === "true";
+
   if (platform === "instagram") {
     const { appId, configId, redirectUri } = getInstagramUnifiedConfig();
+    const effectiveConfigId =
+      enableComments && process.env.META_INSTAGRAM_COMMENTS_CONFIG_ID
+        ? process.env.META_INSTAGRAM_COMMENTS_CONFIG_ID
+        : configId;
 
     if (!appId) {
       return NextResponse.json({ error: "META_APP_ID not configured" }, { status: 500 });
     }
-    if (!configId) {
+    if (!effectiveConfigId) {
       return NextResponse.json(
         { error: "META_INSTAGRAM_CONFIG_ID not configured" },
         { status: 500 }
@@ -91,7 +99,7 @@ export async function GET(req) {
 
     const authUrl = buildInstagramUnifiedLoginUrl({
       appId,
-      configId,
+      configId: effectiveConfigId,
       redirectUri,
       state: stateObj.state,
     });
@@ -115,7 +123,7 @@ export async function GET(req) {
 
   const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL || "https://sellorachat.com"}/api/auth/meta-callback`;
 
-  const scopes = [
+  const baseScopes = [
     "pages_show_list",
     "pages_messaging",
     "pages_manage_metadata",
@@ -123,10 +131,15 @@ export async function GET(req) {
     "instagram_manage_messages",
     "pages_read_engagement",
     "business_management",
-  ].join(",");
+  ];
+  const scopes = (
+    enableComments
+      ? [...baseScopes, "pages_read_user_content", "pages_manage_engagement"]
+      : baseScopes
+  ).join(",");
 
-  // State format the Messenger callback parser expects: "facebook_{accountId}"
-  const state = `${platform}_${accountId}`;
+  // State format: "facebook_{accountId}" (Messenger unchanged) or "facebookcomments_{accountId}" (opt-in comments reconnect)
+  const state = `${enableComments ? "facebookcomments" : platform}_${accountId}`;
 
   const authUrl = `https://www.facebook.com/v25.0/dialog/oauth?` +
     `client_id=${appId}` +
