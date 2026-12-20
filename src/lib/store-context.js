@@ -5,6 +5,7 @@ import { createContext, useContext, useState, useEffect, useCallback } from "rea
 const StoreContext = createContext(null);
 
 const STORAGE_KEY = "sellora_current_store_id";
+const STORES_CACHE_KEY = "sellora_stores_cache_v1";
 
 function getSavedStoreId() {
   if (typeof window === "undefined") return null;
@@ -15,10 +16,24 @@ function getSavedStoreId() {
   }
 }
 
+function getCachedStores() {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(STORES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!parsed?.ts || Date.now() - parsed.ts > 5 * 60 * 1000) return [];
+    return Array.isArray(parsed.stores) ? parsed.stores : [];
+  } catch {
+    return [];
+  }
+}
+
 export function StoreProvider({ children }) {
+  const initialStores = getCachedStores();
   const [currentStoreId, setCurrentStoreId] = useState(getSavedStoreId);
-  const [stores, setStores] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [stores, setStores] = useState(initialStores);
+  const [loading, setLoading] = useState(initialStores.length === 0);
 
   const fetchStores = useCallback(async () => {
     try {
@@ -27,6 +42,11 @@ export function StoreProvider({ children }) {
         const data = await res.json();
         const list = data.stores || [];
         setStores(list);
+        try {
+          window.sessionStorage.setItem(STORES_CACHE_KEY, JSON.stringify({ stores: list, ts: Date.now() }));
+        } catch {
+          // ignore
+        }
 
         if (list.length > 0) {
           setCurrentStoreId((prev) => {

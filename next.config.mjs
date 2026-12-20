@@ -5,6 +5,9 @@ const nextConfig = {
   turbopack: {
     root: process.cwd(),
   },
+  experimental: {
+    optimizePackageImports: ["lucide-react", "recharts", "framer-motion"],
+  },
   serverExternalPackages: ["z-ai-web-dev-sdk"],
   // For Capacitor mobile app: static export needed for capacitor.config.ts webDir: 'out'
   // Uncomment when building the mobile app:

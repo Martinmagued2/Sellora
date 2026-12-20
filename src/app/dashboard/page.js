@@ -15,100 +15,161 @@ import LiveActivityFeed from "@/app/dashboard/components/LiveActivityFeed";
 import { DashboardSkeleton } from "@/components/SkeletonLoader";
 
 export default function DashboardHome() {
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState(null);
   const [dateRange, setDateRange] = useState("30d");
   const [channelFilter, setChannelFilter] = useState("all");
   const router = useRouter();
-  const { effectiveAccountId, role } = useEffectiveAccount();
+  const { effectiveAccountId, role, user, account } = useEffectiveAccount();
   const { lang, t } = useLanguage();
+
+  const cacheKey = effectiveAccountId
+    ? `sellora_dash_stats_v1_${effectiveAccountId}_${dateRange}_${channelFilter}`
+    : null;
+
+  const [stats, setStats] = useState(() => {
+    if (typeof window === "undefined" || !cacheKey) return null;
+    try {
+      const raw = window.sessionStorage.getItem(cacheKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.ts && Date.now() - parsed.ts < 3 * 60 * 1000 ? parsed.stats : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(!stats);
 
   useEffect(() => {
     if (!effectiveAccountId) return;
     let cancelled = false;
 
     const fetchStats = async () => {
+      // Instant stale-while-revalidate hydration on filter/account switch
+      if (typeof window !== "undefined" && cacheKey) {
+        try {
+          const raw = window.sessionStorage.getItem(cacheKey);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.ts && Date.now() - parsed.ts < 3 * 60 * 1000 && parsed.stats) {
+              await Promise.resolve();
+              if (!cancelled) {
+                setStats(parsed.stats);
+                setLoading(false);
+              }
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
       const supabase = createClient();
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      if (!authUser || cancelled) return;
-      setUser(authUser);
-
       const acctId = effectiveAccountId;
       const isAgent = role === "agent";
+      const authUserId = user?.id || acctId;
 
       let sinceIso = null;
       if (dateRange === "7d") sinceIso = new Date(Date.now() - 7 * 86400000).toISOString();
       else if (dateRange === "30d") sinceIso = new Date(Date.now() - 30 * 86400000).toISOString();
       else if (dateRange === "90d") sinceIso = new Date(Date.now() - 90 * 86400000).toISOString();
 
-      const { data: acctData } = await supabase
-        .from("accounts")
-        .select("currency")
-        .eq("id", acctId)
-        .maybeSingle();
-      const currency = acctData?.currency || "EGP";
-
       let convsQuery = supabase
         .from("conversations")
         .select("id, status, channel, converted, created_at, assigned_to")
         .eq("account_id", acctId);
-      if (isAgent) convsQuery = convsQuery.eq("assigned_to", authUser.id);
+      if (isAgent) convsQuery = convsQuery.eq("assigned_to", authUserId);
       if (sinceIso) convsQuery = convsQuery.gte("created_at", sinceIso);
       if (channelFilter !== "all") convsQuery = convsQuery.eq("channel", channelFilter);
-
-      const { data: userConvs } = await convsQuery;
-      const conversations = userConvs || [];
-      const convIds = conversations.map((c) => c.id);
 
       let customersCountQuery = supabase
         .from("customers")
         .select("id", { count: "exact", head: true })
         .eq("account_id", acctId);
-      if (isAgent) customersCountQuery = customersCountQuery.eq("assigned_to", authUser.id);
+      if (isAgent) customersCountQuery = customersCountQuery.eq("assigned_to", authUserId);
       if (sinceIso) customersCountQuery = customersCountQuery.gte("created_at", sinceIso);
 
       let ordersQuery = supabase
         .from("orders")
-        .select("id, total, payment_status, created_at, status, items, channel")
+        .select("id, total, payment_status, created_at, status, items, channel, customer_id")
         .eq("account_id", acctId);
       if (sinceIso) ordersQuery = ordersQuery.gte("created_at", sinceIso);
       if (channelFilter !== "all") ordersQuery = ordersQuery.eq("channel", channelFilter);
-      if (isAgent) {
-        const assignedCusts = await supabase
-          .from("customers")
-          .select("id")
-          .eq("account_id", acctId)
-          .eq("assigned_to", authUser.id);
-        ordersQuery = ordersQuery.in("customer_id", assignedCusts.data?.map((c) => c.id) || []);
-      }
 
+      let messagesCountQuery = supabase
+        .from("messages")
+        .select("id", { count: "exact", head: true })
+        .eq("account_id", acctId);
+      if (sinceIso) messagesCountQuery = messagesCountQuery.gte("created_at", sinceIso);
+
+      let aiMessagesCountQuery = supabase
+        .from("messages")
+        .select("id", { count: "exact", head: true })
+        .eq("account_id", acctId)
+        .eq("is_ai", true);
+      if (sinceIso) aiMessagesCountQuery = aiMessagesCountQuery.gte("created_at", sinceIso);
+
+      let responseTimesQuery = supabase
+        .from("messages")
+        .select("response_time_seconds")
+        .eq("account_id", acctId)
+        .not("response_time_seconds", "is", null)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (sinceIso) responseTimesQuery = responseTimesQuery.gte("created_at", sinceIso);
+
+      // Single parallel Promise.all — eliminates 4 sequential network waterfalls!
       const [
-        ordersRes, customersRes, messagesRes,
-        aiMsgRes, recentOrdersRes, topCustomersRes, responseTimesRes,
+        convsRes,
+        ordersRes,
+        customersRes,
+        messagesRes,
+        aiMsgRes,
+        recentOrdersRes,
+        topCustomersRes,
+        responseTimesRes,
+        assignedCustsRes,
       ] = await Promise.all([
+        convsQuery,
         ordersQuery,
         customersCountQuery,
-        convIds.length > 0
-          ? supabase.from("messages").select("id", { count: "exact", head: true }).in("conversation_id", convIds)
-          : Promise.resolve({ count: 0 }),
-        convIds.length > 0
-          ? supabase.from("messages").select("id", { count: "exact", head: true }).eq("is_ai", true).in("conversation_id", convIds)
-          : Promise.resolve({ count: 0 }),
-        supabase.from("orders").select("*, customer:customers(name)").eq("account_id", acctId).order("created_at", { ascending: false }).limit(5),
+        messagesCountQuery,
+        aiMessagesCountQuery,
+        supabase
+          .from("orders")
+          .select("*, customer:customers(name)")
+          .eq("account_id", acctId)
+          .order("created_at", { ascending: false })
+          .limit(5),
         isAgent
-          ? supabase.from("customers").select("name, total_orders, total_spent, channel, platform").eq("account_id", acctId).eq("assigned_to", authUser.id).order("total_spent", { ascending: false }).limit(5)
-          : supabase.from("customers").select("name, total_orders, total_spent, channel, platform").eq("account_id", acctId).order("total_spent", { ascending: false }).limit(5),
-        convIds.length > 0
-          ? supabase.from("messages").select("response_time_seconds").in("conversation_id", convIds).not("response_time_seconds", "is", null).limit(100)
-          : Promise.resolve({ data: [] }),
+          ? supabase
+              .from("customers")
+              .select("name, total_orders, total_spent, channel, platform")
+              .eq("account_id", acctId)
+              .eq("assigned_to", authUserId)
+              .order("total_spent", { ascending: false })
+              .limit(5)
+          : supabase
+              .from("customers")
+              .select("name, total_orders, total_spent, channel, platform")
+              .eq("account_id", acctId)
+              .order("total_spent", { ascending: false })
+              .limit(5),
+        responseTimesQuery,
+        isAgent
+          ? supabase.from("customers").select("id").eq("account_id", acctId).eq("assigned_to", authUserId)
+          : Promise.resolve({ data: null }),
       ]);
 
       if (cancelled) return;
 
+      const currency = account?.currency || "EGP";
+      const conversations = convsRes.data || [];
+      let orders = ordersRes.data || [];
+      if (isAgent && Array.isArray(assignedCustsRes?.data)) {
+        const assignedIds = new Set(assignedCustsRes.data.map((c) => c.id));
+        orders = orders.filter((o) => assignedIds.has(o.customer_id));
+      }
+
       const convertedCount = conversations.filter((c) => c.converted).length;
       const activeConvsCount = conversations.filter((c) => ["new", "open", "in_progress"].includes(c.status)).length;
-      const orders = ordersRes.data || [];
       const totalMessages = messagesRes.count || 0;
       const aiMessages = aiMsgRes.count || 0;
       const totalConvs = conversations.length;
@@ -154,7 +215,7 @@ export default function DashboardHome() {
         delivered: orders.filter((o) => o.status === "delivered").length,
       };
 
-      setStats({
+      const nextStats = {
         currency,
         revenue,
         pendingRevenue,
@@ -173,8 +234,16 @@ export default function DashboardHome() {
         popularProducts,
         recentOrders: recentOrdersRes.data || [],
         topCustomers: topCustomersRes.data || [],
-      });
+      };
+      setStats(nextStats);
       setLoading(false);
+      if (typeof window !== "undefined" && cacheKey) {
+        try {
+          window.sessionStorage.setItem(cacheKey, JSON.stringify({ stats: nextStats, ts: Date.now() }));
+        } catch {
+          // ignore
+        }
+      }
     };
 
     fetchStats();

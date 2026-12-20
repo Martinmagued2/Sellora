@@ -2,64 +2,72 @@
 
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
 
 /**
  * Client-side hook to check if the current logged-in user is an admin.
- * Fetches the user's role from the accounts table.
- *
- * Returns { isAdmin: boolean | null, loading: boolean, userId: string | null }
- *   - isAdmin is null while loading, true/false after check
+ * Reuses EffectiveAccountContext when inside the dashboard (0 extra network calls!),
+ * and falls back to a direct check when used outside the dashboard.
  */
 export function useAdminAuth() {
-  const [isAdmin, setIsAdmin] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState(null);
+  const ctx = useEffectiveAccount();
+  const hasContext = ctx && (ctx.effectiveAccountId !== null || ctx.isAdmin !== null);
+
+  const [fallbackAdmin, setFallbackAdmin] = useState(null);
+  const [fallbackLoading, setFallbackLoading] = useState(!hasContext);
+  const [fallbackUserId, setFallbackUserId] = useState(null);
 
   useEffect(() => {
+    if (hasContext) return;
+    let cancelled = false;
     const checkAdmin = async () => {
       try {
         const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user || (await supabase.auth.getUser()).data?.user;
 
-        if (!user) {
-          setIsAdmin(false);
-          setLoading(false);
+        if (!user || cancelled) {
+          if (!cancelled) {
+            setFallbackAdmin(false);
+            setFallbackLoading(false);
+          }
           return;
         }
 
-        setUserId(user.id);
-
-        const { data: account, error } = await supabase
+        setFallbackUserId(user.id);
+        const { data: account } = await supabase
           .from("accounts")
           .select("role")
           .eq("id", user.id)
-          .single();
+          .maybeSingle();
 
-        // If the role column doesn't exist yet (migration not run),
-        // the query will error. Gracefully handle this.
-        if (error) {
-          // Column might not exist — check the error code
-          // 42703 = undefined_column, 42P01 = undefined_table
-          if (error.code === "42703" || error.code === "42P01" || error.message?.includes("role")) {
-            console.info("[useAdminAuth] Role column not found in accounts table. Run migration 006 to add it.");
-          } else {
-            console.warn("[useAdminAuth] Error checking admin role:", error.message);
-          }
-          setIsAdmin(false);
-        } else if (account && account.role === "admin") {
-          setIsAdmin(true);
-        } else {
-          setIsAdmin(false);
+        if (!cancelled) {
+          setFallbackAdmin(account?.role === "admin");
         }
-      } catch (e) {
-        console.error("useAdminAuth error:", e);
-        setIsAdmin(false);
+      } catch {
+        if (!cancelled) setFallbackAdmin(false);
+      } finally {
+        if (!cancelled) setFallbackLoading(false);
       }
-      setLoading(false);
     };
 
     checkAdmin();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [hasContext]);
 
-  return { isAdmin, loading, userId };
+  if (hasContext) {
+    return {
+      isAdmin: ctx.isAdmin,
+      loading: ctx.loading,
+      userId: ctx.user?.id || null,
+    };
+  }
+
+  return {
+    isAdmin: fallbackAdmin,
+    loading: fallbackLoading,
+    userId: fallbackUserId,
+  };
 }

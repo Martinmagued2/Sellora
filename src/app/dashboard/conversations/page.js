@@ -61,14 +61,24 @@ const PRIORITY_OPTIONS = [
 
 export default function ConversationsPage() {
   const { isMobile } = useDevice();
-  const { effectiveAccountId, role } = useEffectiveAccount();
-  const [userId, setUserId] = useState(null);
-  const [conversations, setConversations] = useState([]);
+  const { effectiveAccountId, role, user: ctxUser, account: ctxAccount } = useEffectiveAccount();
+  const [userId, setUserId] = useState(ctxUser?.id || null);
+  const [conversations, setConversations] = useState(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.sessionStorage.getItem("sellora_inbox_convs_v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return parsed?.ts && Date.now() - parsed.ts < 3 * 60 * 1000 && Array.isArray(parsed.data) ? parsed.data : [];
+    } catch {
+      return [];
+    }
+  });
   const [activeConv, setActiveConv] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMsg, setNewMsg] = useState("");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(conversations.length === 0);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -233,49 +243,63 @@ export default function ConversationsPage() {
 
   useEffect(() => { fetchQuickReplies(); }, [fetchQuickReplies]);
 
-  // ─── Cache the current user's id for assignee filters + badges ───
+  // ─── Sync userId & accountPlan from shared EffectiveAccountContext (0 extra network calls) ───
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      if (data?.user) setUserId(data.user.id);
-    });
-  }, [supabase]);
+    if (ctxUser?.id) setUserId(ctxUser.id);
+    if (ctxAccount?.plan) setAccountPlan(ctxAccount.plan);
+  }, [ctxUser?.id, ctxAccount?.plan]);
 
-  // ─── Fetch conversations ───
+  // ─── Fetch conversations (2 batched queries instead of N+1 storm!) ───
   const fetchConversations = useCallback(async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const acctId = effectiveAccountId || user.id; // 🔧 Use effective account ID for team members
-      const { data: acct } = await supabase.from("accounts").select("plan").eq("id", acctId).maybeSingle();
-      if (acct?.plan) setAccountPlan(acct.plan);
+    const acctId = effectiveAccountId || ctxUser?.id;
+    if (!acctId) return;
 
-      // Use explicit account_id filter for reliability (don't rely solely on RLS)
-      const { data } = await supabase
-        .from("conversations")
-        .select("*, customer:customers(id, name, phone, channel, platform, platform_id, tags, total_orders, total_spent, profile_pic_url, is_returning)")
-        .eq("account_id", acctId)
-        .order("last_message_at", { ascending: false });
+    const { data } = await supabase
+      .from("conversations")
+      .select("*, customer:customers(id, name, phone, channel, platform, platform_id, tags, total_orders, total_spent, profile_pic_url, is_returning)")
+      .eq("account_id", acctId)
+      .order("last_message_at", { ascending: false })
+      .limit(100);
 
-      if (data) {
-        const convsWithLastMsg = await Promise.all(
-          data.map(async (conv) => {
-            const { data: msgs } = await supabase
-              .from("messages")
-              .select("content, created_at, direction, is_ai, intent")
-              .eq("conversation_id", conv.id)
-              .order("created_at", { ascending: false })
-              .limit(1);
-            return { ...conv, lastMessage: msgs?.[0] || null };
-          })
-        );
-        setConversations(convsWithLastMsg);
-        // Use ref instead of stale closure value
-        if (!activeConvRef.current && convsWithLastMsg.length > 0) {
-          setActiveConv(convsWithLastMsg[0]);
+    if (data) {
+      const convIds = data.map((c) => c.id);
+      const lastMsgByConv = new Map();
+
+      if (convIds.length > 0) {
+        const { data: recentMsgs } = await supabase
+          .from("messages")
+          .select("conversation_id, content, created_at, direction, is_ai, intent")
+          .in("conversation_id", convIds)
+          .order("created_at", { ascending: false })
+          .limit(Math.min(convIds.length * 4, 400));
+
+        for (const msg of recentMsgs || []) {
+          if (!lastMsgByConv.has(msg.conversation_id)) {
+            lastMsgByConv.set(msg.conversation_id, msg);
+          }
         }
+      }
+
+      const convsWithLastMsg = data.map((conv) => ({
+        ...conv,
+        lastMessage: lastMsgByConv.get(conv.id) || null,
+      }));
+
+      setConversations(convsWithLastMsg);
+      try {
+        window.sessionStorage.setItem(
+          "sellora_inbox_convs_v1",
+          JSON.stringify({ data: convsWithLastMsg, ts: Date.now() })
+        );
+      } catch {
+        // ignore
+      }
+      if (!activeConvRef.current && convsWithLastMsg.length > 0) {
+        setActiveConv(convsWithLastMsg[0]);
       }
     }
     setLoading(false);
-  }, []);
+  }, [effectiveAccountId, ctxUser?.id, supabase]);
 
   // ─── Fetch messages (with data retention) ───
   const fetchMessages = useCallback(async () => {
@@ -303,24 +327,25 @@ export default function ConversationsPage() {
     }
   }, [activeConv]);
 
-  // ─── Fetch customer details ───
+  // ─── Fetch customer details (parallelized) ───
   const fetchCustomerInfo = useCallback(async () => {
     if (!activeConv?.customer?.id) return;
-    const { data: customer } = await supabase
-      .from("customers")
-      .select("*")
-      .eq("id", activeConv.customer.id)
-      .single();
-    setCustomerInfo(customer);
-
-    const { data: orders } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("customer_id", activeConv.customer.id)
-      .order("created_at", { ascending: false })
-      .limit(5);
-    setCustomerOrders(orders || []);
-  }, [activeConv]);
+    const [custRes, ordersRes] = await Promise.all([
+      supabase
+        .from("customers")
+        .select("*")
+        .eq("id", activeConv.customer.id)
+        .maybeSingle(),
+      supabase
+        .from("orders")
+        .select("*")
+        .eq("customer_id", activeConv.customer.id)
+        .order("created_at", { ascending: false })
+        .limit(5),
+    ]);
+    if (custRes.data) setCustomerInfo(custRes.data);
+    setCustomerOrders(ordersRes.data || []);
+  }, [activeConv, supabase]);
 
   // ─── Fetch products for picker ───
   const fetchProducts = useCallback(async () => {

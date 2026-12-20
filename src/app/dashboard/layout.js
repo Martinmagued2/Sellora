@@ -47,7 +47,7 @@ import { Instagram, Facebook } from "@/lib/brandicons";
 import { createClient } from "@/lib/supabase/client";
 import { useAdminAuth } from "@/lib/use-admin-auth";
 import { StoreProvider } from "@/lib/store-context";
-import { EffectiveAccountProvider, useEffectiveAccount } from "@/lib/account-context";
+import { EffectiveAccountProvider, useEffectiveAccount, clearEffectiveAccountCache } from "@/lib/account-context";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useDevice } from "@/lib/use-device";
 import PageTransition from "@/components/PageTransition";
@@ -201,13 +201,10 @@ function DashboardShell({ children }) {
   const router = useRouter();
   const toast = useToast();
   const { isMobile } = useDevice();
-  const { effectiveAccountId } = useEffectiveAccount();
+  const { effectiveAccountId, user, account: accountStatus, isAdmin: isAdminUser, loading: accountLoading } = useEffectiveAccount();
   const { lang, setLang, t } = useLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState({});
-  const [user, setUser] = useState(null);
-  const [accountStatus, setAccountStatus] = useState(null);
-  const { isAdmin: isAdminUser } = useAdminAuth();
   const [sidebarBadges, setSidebarBadges] = useState({ conversations: 0, orders: 0 });
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -221,42 +218,12 @@ function DashboardShell({ children }) {
       ? t("nav_ai_operations", "AI Operations")
       : t(pageTitleKeys[pathname] || "nav_dashboard", "Dashboard");
 
+  // Redirect to login only once auth resolution confirms there is no active session
   useEffect(() => {
-    const supabase = createClient();
-
-    const getUser = async () => {
-      try {
-        const { data: { user }, error } = await supabase.auth.getUser();
-        if (error || !user) {
-          router.replace(`/login?redirect=${encodeURIComponent(pathname || "/dashboard")}`);
-          return;
-        }
-        setUser(user);
-        const { data } = await supabase
-          .from("accounts")
-          .select("plan, plan_status, subscription_ends_at, trial_ends_at, logo_url, business_name")
-          .eq("id", user.id)
-          .single();
-        if (data) setAccountStatus(data);
-      } catch {
-        router.replace("/login");
-      }
-    };
-
-    getUser();
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT" || !session?.user) {
-        setUser(null);
-        if (event === "SIGNED_OUT") router.replace("/login");
-      } else {
-        setUser(session.user);
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [router, pathname]);
+    if (!accountLoading && !user) {
+      router.replace(`/login?redirect=${encodeURIComponent(pathname || "/dashboard")}`);
+    }
+  }, [accountLoading, user, router, pathname]);
 
   // Fetch sidebar badges (unread conversations + pending orders) using effectiveAccountId
   useEffect(() => {
@@ -325,6 +292,7 @@ function DashboardShell({ children }) {
   }, []);
 
   const handleLogout = async () => {
+    clearEffectiveAccountCache();
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/login");
