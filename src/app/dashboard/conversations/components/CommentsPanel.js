@@ -283,7 +283,7 @@ export default function CommentsPanel({ onBackToDMs = null }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%", overflow: "hidden" }}>
+    <div className="comments-panel-root" style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%", overflow: "hidden" }}>
       {/* Top Toolbar */}
       <div
         style={{

@@ -7165,6 +7165,88 @@ html[data-theme="light"] .bottom-nav {
   border-radius: 8px;
   font-weight: 500;
   font-size: 13px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.dashboard-layout .btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+}
+
+.dashboard-layout button.sidebar-link {
+  background: transparent;
+  border: none;
+  width: 100%;
+  cursor: pointer;
+  text-align: start;
+}
+
+.dashboard-layout .sidebar-logout-btn:hover {
+  background: rgba(237, 66, 69, 0.1) !important;
+  border-color: rgba(237, 66, 69, 0.3) !important;
+  color: #ff8082 !important;
+}
+
+/* Strip double-border artifact on inner search inputs */
+.dashboard-layout .filter-search input[type="text"],
+.dashboard-layout .filter-search input {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.dashboard-layout .filter-search:focus-within {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+}
+
+/* Prevent product status badge from inheriting huge emoji font-size from card image container */
+.dashboard-layout .product-card-status {
+  font-size: 11px !important;
+  line-height: 1 !important;
+  z-index: 2;
+}
+
+.dashboard-layout .product-card-status .status-badge {
+  font-size: 11px !important;
+  line-height: 1.2 !important;
+  padding: 4px 10px !important;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+/* Full-width span for CommentsPanel inside .conversations-layout CSS grid */
+.conversations-layout > .comments-panel-root {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+/* Keep transparent textarea inside AI Copilot rounded composer pill */
+.dashboard-layout textarea.copilot-composer-textarea,
+.dashboard-layout textarea.copilot-composer-textarea:focus {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  border-radius: 0 !important;
+}
+
+/* Ensure dashboard content spans cleanly without awkward left-aligned dead void */
+.dashboard-layout .page-content {
+  max-width: 100%;
+  margin: 0 auto;
 }
 
 /* ---------- Form Controls ---------- */

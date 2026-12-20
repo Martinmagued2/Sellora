@@ -171,6 +171,7 @@ const pageTitleKeys = {
   "/dashboard/webhooks": "nav_webhooks",
   "/dashboard/ai-personality": "nav_ai_personality",
   "/dashboard/ai-safety": "nav_ai_safety",
+  "/dashboard/ai-operations": "nav_ai_operations",
   "/dashboard/social-selling": "nav_social_selling",
   "/dashboard/creative-studio": "nav_creative_studio",
   "/dashboard/ab-tests": "nav_ab_tests",
@@ -215,29 +216,43 @@ function DashboardShell({ children }) {
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const searchRef = useRef(null);
 
-  const currentTitle = t(pageTitleKeys[pathname] || "nav_dashboard", "Dashboard");
+  const currentTitle =
+    pathname === "/dashboard/ai-operations"
+      ? t("nav_ai_operations", "AI Operations")
+      : t(pageTitleKeys[pathname] || "nav_dashboard", "Dashboard");
 
   useEffect(() => {
     const supabase = createClient();
 
     const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
+      try {
+        const { data: { user }, error } = await supabase.auth.getUser();
+        if (error || !user) {
+          router.replace(`/login?redirect=${encodeURIComponent(pathname || "/dashboard")}`);
+          return;
+        }
         setUser(user);
         const { data } = await supabase.from("accounts").select("plan, plan_status, subscription_ends_at, trial_ends_at").eq("id", user.id).single();
         if (data) setAccountStatus(data);
+      } catch {
+        router.replace("/login");
       }
     };
 
     getUser();
 
     // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || !session?.user) {
+        setUser(null);
+        if (event === "SIGNED_OUT") router.replace("/login");
+      } else {
+        setUser(session.user);
+      }
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [router, pathname]);
 
   // Fetch sidebar badges (unread conversations + pending orders) using effectiveAccountId
   useEffect(() => {
@@ -431,47 +446,64 @@ function DashboardShell({ children }) {
             )}
           </nav>
 
-          <div className="sidebar-footer">
-            <div className="sidebar-user">
-              <div className="sidebar-user-avatar">{initials}</div>
-              <div className="sidebar-user-info">
-                <div className="sidebar-user-name">
+          <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="sidebar-user" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+              <div className="sidebar-user-avatar" style={{ flexShrink: 0 }}>{initials}</div>
+              <div className="sidebar-user-info" style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  className="sidebar-user-name"
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={user?.user_metadata?.business_name || user?.user_metadata?.full_name || "My Store"}
+                >
                   {user?.user_metadata?.business_name || user?.user_metadata?.full_name || "My Store"}
                 </div>
-                <div className="sidebar-user-plan">
+                <div
+                  className="sidebar-user-plan"
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={user?.email || "Free Trial"}
+                >
                   {user?.email || "Free Trial"}
                 </div>
               </div>
-              <div style={{ marginInlineStart: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-                <select
-                  aria-label="Language"
-                  value={lang}
-                  onChange={(e) => setLang(e.target.value)}
-                  style={{
-                    background: "var(--bg-glass)",
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: 6,
-                    color: "var(--text-secondary)",
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: "4px 6px",
-                    cursor: "pointer",
-                  }}
-                >
-                  <option value="en">EN</option>
-                  <option value="ar">AR</option>
-                  <option value="fr">FR</option>
-                </select>
-                <ThemeToggle />
-              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <select
+                aria-label="Language"
+                value={lang}
+                onChange={(e) => setLang(e.target.value)}
+                style={{
+                  background: "var(--bg-glass)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: 8,
+                  color: "var(--text-secondary)",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: "5px 10px",
+                  cursor: "pointer",
+                  flex: 1,
+                }}
+              >
+                <option value="en">English (EN)</option>
+                <option value="ar">العربية (AR)</option>
+                <option value="fr">Français (FR)</option>
+              </select>
+              <ThemeToggle />
             </div>
             <button
+              type="button"
               onClick={handleLogout}
-              className="sidebar-link"
-              style={{ marginTop: "var(--space-sm)", color: "var(--text-tertiary)" }}
+              className="sidebar-link sidebar-logout-btn"
+              style={{
+                width: "100%",
+                background: "rgba(255, 255, 255, 0.04)",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--text-secondary)",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
               title={t("nav_logout", "Log Out")}
             >
-              <span className="sidebar-link-icon"><LogOut size={18} /></span>
+              <span className="sidebar-link-icon"><LogOut size={16} /></span>
               {t("nav_logout", "Log Out")}
             </button>
 
@@ -730,8 +762,8 @@ function DashboardShell({ children }) {
         </div>
       )}
 
-      {/* Copilot Assistant Panel */}
-      <CopilotPanel />
+      {/* Copilot Assistant Panel (hidden on /dashboard/copilot to avoid overlapping the prompt composer) */}
+      {!pathname?.startsWith("/dashboard/copilot") && <CopilotPanel />}
 
       {/* PWA Install Prompt */}
       <InstallPrompt />

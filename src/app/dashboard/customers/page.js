@@ -55,6 +55,19 @@ export default function CustomersPage() {
 
   // Enrichment Panel
   const [activeCustomer, setActiveCustomer] = useState(null);
+  const [failedAvatars, setFailedAvatars] = useState({});
+  const markAvatarFailed = (url) => {
+    if (!url) return;
+    setFailedAvatars((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+  const hasValidAvatar = (url) => Boolean(url && !failedAvatars[url]);
+  const getInitials = (name) =>
+    (name || "?")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((n) => n[0]?.toUpperCase() || "")
+      .join("") || "?";
   const [customerOrders, setCustomerOrders] = useState([]);
   const [customerConvs, setCustomerConvs] = useState([]);
   const [editMode, setEditMode] = useState(false);
@@ -336,14 +349,19 @@ export default function CustomersPage() {
                         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-sm)" }}>
                           <div style={{
                             width: 32, height: 32, borderRadius: "50%",
-                            background: c.profile_pic_url ? "transparent" : "var(--accent-gradient)", display: "flex",
+                            background: hasValidAvatar(c.profile_pic_url) ? "transparent" : "var(--accent-gradient)", display: "flex",
                             alignItems: "center", justifyContent: "center",
                             fontSize: 11, fontWeight: 700, flexShrink: 0,
                           }}>
-                            {c.profile_pic_url ? (
-                              <img src={c.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+                            {hasValidAvatar(c.profile_pic_url) ? (
+                              <img
+                                src={c.profile_pic_url}
+                                alt=""
+                                onError={() => markAvatarFailed(c.profile_pic_url)}
+                                style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+                              />
                             ) : (
-                              c.name?.split(" ").map(n => n[0]).join("") || "?"
+                              getInitials(c.name)
                             )}
                           </div>
                           <div>

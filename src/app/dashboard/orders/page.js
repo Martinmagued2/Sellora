@@ -305,23 +305,26 @@ export default function OrdersPage() {
                       </span>
                     </td>
                     <td style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)" }}>{formatDate(order.created_at)}</td>
-                    <td>
-                      <button className="topbar-btn" style={{ width: 30, height: 30 }} title="View" onClick={() => { setViewOrder(order); setTrackingDraft(order.tracking_number || ""); }}>
-                        <Eye size={14} />
-                      </button>
-                      <button
-                        className="topbar-btn"
-                        style={{ width: 30, height: 30, marginLeft: 4 }}
-                        title="Track Shipment"
-                        onClick={() => { window.open(`/dashboard/shipping?order=${order.id}`, '_self'); }}
-                      >
-                        <Truck size={14} />
-                      </button>
-                      {order.payment_status !== "paid" && (
-                        <button className="topbar-btn" style={{ width: 30, height: 30, marginLeft: 4 }} title="Generate Payment Link" onClick={() => generatePaymentLink(order.id)} disabled={generatingLink === order.id}>
-                          {generatingLink === order.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Link2 size={14} />}
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
+                        <button type="button" className="topbar-btn" style={{ width: 30, height: 30, flexShrink: 0 }} title="View" onClick={() => { setViewOrder(order); setTrackingDraft(order.tracking_number || ""); }}>
+                          <Eye size={14} />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          className="topbar-btn"
+                          style={{ width: 30, height: 30, flexShrink: 0 }}
+                          title="Track Shipment"
+                          onClick={() => { window.open(`/dashboard/shipping?order=${order.id}`, '_self'); }}
+                        >
+                          <Truck size={14} />
+                        </button>
+                        {order.payment_status !== "paid" && (
+                          <button type="button" className="topbar-btn" style={{ width: 30, height: 30, flexShrink: 0 }} title="Generate Payment Link" onClick={() => generatePaymentLink(order.id)} disabled={generatingLink === order.id}>
+                            {generatingLink === order.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Link2 size={14} />}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

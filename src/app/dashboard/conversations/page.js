@@ -130,6 +130,19 @@ export default function ConversationsPage() {
 
   // Inbox mode: "dms" (default, existing DM experience) | "comments" (IG & FB Public Comments)
   const [inboxTab, setInboxTab] = useState("dms");
+  const [failedAvatars, setFailedAvatars] = useState({});
+  const markAvatarFailed = (url) => {
+    if (!url) return;
+    setFailedAvatars((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+  const hasValidAvatar = (url) => Boolean(url && !failedAvatars[url]);
+  const getInitials = (name) =>
+    (name || "?")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((n) => n[0]?.toUpperCase() || "")
+      .join("") || "?";
   useEffect(() => {
     if (typeof window !== "undefined") {
       const tab = new URLSearchParams(window.location.search).get("tab");
@@ -963,7 +976,11 @@ export default function ConversationsPage() {
       key={msg.id}
       className={`chat-msg ${msg.direction === "incoming" ? "incoming" : msg.is_ai ? "ai-reply" : "outgoing"}`}
     >
-      {msg.is_ai && <span className="ai-label"><Bot size={10} /> AI Auto-Reply</span>}
+      {msg.is_ai && (
+        <div className="ai-label" style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 6 }}>
+          <Bot size={11} /> AI Auto-Reply
+        </div>
+      )}
       {msg.sentiment && (msg.sentiment === "negative" || msg.sentiment === "urgent") && msg.direction === "incoming" && (
         <span style={{
           fontSize: 10, padding: "2px 8px", borderRadius: 8, marginBottom: 4, display: "inline-block",
@@ -1168,11 +1185,11 @@ export default function ConversationsPage() {
                   }}
                 >
                   {/* Avatar */}
-                  <div className="mobile-conv-avatar" style={{ background: conv.customer?.profile_pic_url ? "transparent" : "var(--accent-gradient)" }}>
-                    {conv.customer?.profile_pic_url ? (
-                      <img src={conv.customer.profile_pic_url} alt="" />
+                  <div className="mobile-conv-avatar" style={{ background: hasValidAvatar(conv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
+                    {hasValidAvatar(conv.customer?.profile_pic_url) ? (
+                      <img src={conv.customer.profile_pic_url} alt="" onError={() => markAvatarFailed(conv.customer.profile_pic_url)} />
                     ) : (
-                      conv.customer?.name?.split(" ").map(n => n[0]).join("") || "?"
+                      getInitials(conv.customer?.name)
                     )}
                     <span className="mobile-conv-avatar-badge">
                       {CHANNEL_ICON[conv.channel] || CHANNEL_ICON.instagram}
@@ -1228,11 +1245,11 @@ export default function ConversationsPage() {
               </button>
 
               <div className="mobile-chat-header-info" onClick={() => setMobileView("profile")}>
-                <div className="mobile-chat-header-avatar" style={{ background: activeConv.customer?.profile_pic_url ? "transparent" : "var(--accent-gradient)" }}>
-                  {activeConv.customer?.profile_pic_url ? (
-                    <img src={activeConv.customer.profile_pic_url} alt="" />
+                <div className="mobile-chat-header-avatar" style={{ background: hasValidAvatar(activeConv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
+                  {hasValidAvatar(activeConv.customer?.profile_pic_url) ? (
+                    <img src={activeConv.customer.profile_pic_url} alt="" onError={() => markAvatarFailed(activeConv.customer.profile_pic_url)} />
                   ) : (
-                    activeConv.customer?.name?.split(" ").map(n => n[0]).join("")
+                    getInitials(activeConv.customer?.name)
                   )}
                 </div>
                 <div className="mobile-chat-header-text">
@@ -1550,11 +1567,11 @@ export default function ConversationsPage() {
               {/* Body */}
               <div className="mobile-profile-body">
                 {/* Avatar */}
-                <div className="mobile-profile-avatar" style={{ background: customerInfo?.profile_pic_url ? "transparent" : "var(--accent-gradient)" }}>
-                  {customerInfo?.profile_pic_url ? (
-                    <img src={customerInfo.profile_pic_url} alt="" />
+                <div className="mobile-profile-avatar" style={{ background: hasValidAvatar(customerInfo?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
+                  {hasValidAvatar(customerInfo?.profile_pic_url) ? (
+                    <img src={customerInfo.profile_pic_url} alt="" onError={() => markAvatarFailed(customerInfo.profile_pic_url)} />
                   ) : (
-                    customerInfo?.name?.split(" ").map(n => n[0]).join("") || "?"
+                    getInitials(customerInfo?.name)
                   )}
                 </div>
                 <div className="mobile-profile-name">{customerInfo?.name || "Unknown"}</div>
@@ -1953,44 +1970,92 @@ export default function ConversationsPage() {
       <>
       <div className={`conv-list${mobileChatOpen ? " mobile-hidden" : ""}`}>
         <div className="conv-list-header inbox-v2-list-header">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Inbox</h2>
               <span style={{ fontSize: 11.5, fontWeight: 600, padding: "1px 7px", borderRadius: 6, background: "var(--bg-tertiary)", color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums" }}>
                 {filteredConvs.length}
               </span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setInboxTab("comments")}
-                style={{ padding: "3px 8px", fontSize: 11, gap: 4 }}
-                title="View Instagram & Facebook Public Comments"
-              >
-                <MessageSquare size={12} /> Comments
-              </button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
               <button
                 type="button"
                 className={`btn btn-sm ${simulatorMode ? "btn-primary" : "btn-secondary"}`}
                 onClick={() => { setSimulatorMode(!simulatorMode); if (!simulatorMode) setActiveConv(null); }}
-                style={{ padding: "5px 9px", fontSize: 11.5, gap: 4 }}
+                style={{ padding: "4px 8px", fontSize: 11, gap: 4, whiteSpace: "nowrap" }}
                 title="Test AI Simulator"
               >
-                <FlaskConical size={13} />
+                <FlaskConical size={12} />
                 <span>{simulatorMode ? "Exit" : "Sim"}</span>
               </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setShowBroadcastModal(true)}
-                style={{ padding: "5px 9px", fontSize: 11.5, gap: 4 }}
+                style={{ padding: "4px 8px", fontSize: 11, gap: 4, whiteSpace: "nowrap" }}
                 title="Quick Broadcast"
               >
-                <Megaphone size={13} />
+                <Megaphone size={12} />
                 <span>Cast</span>
               </button>
             </div>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 4,
+              padding: 3,
+              borderRadius: 8,
+              background: "var(--bg-tertiary)",
+              border: "1px solid var(--border-subtle)",
+              marginBottom: 8,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setInboxTab("dms")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                padding: "5px 8px",
+                fontSize: 11.5,
+                fontWeight: 600,
+                borderRadius: 6,
+                border: "none",
+                cursor: "pointer",
+                background: inboxTab === "dms" ? "var(--bg-card)" : "transparent",
+                color: inboxTab === "dms" ? "var(--text-primary)" : "var(--text-tertiary)",
+                boxShadow: inboxTab === "dms" ? "0 1px 2px rgba(0,0,0,0.25)" : "none",
+              }}
+            >
+              <Inbox size={12} /> DMs
+            </button>
+            <button
+              type="button"
+              onClick={() => setInboxTab("comments")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                padding: "5px 8px",
+                fontSize: 11.5,
+                fontWeight: 600,
+                borderRadius: 6,
+                border: "none",
+                cursor: "pointer",
+                background: inboxTab === "comments" ? "var(--bg-card)" : "transparent",
+                color: inboxTab === "comments" ? "var(--text-primary)" : "var(--text-tertiary)",
+                boxShadow: inboxTab === "comments" ? "0 1px 2px rgba(0,0,0,0.25)" : "none",
+              }}
+              title="View Instagram & Facebook Public Comments"
+            >
+              <MessageSquare size={12} /> Comments
+            </button>
           </div>
 
           <div style={{ position: "relative", marginBottom: 8 }}>
@@ -2066,11 +2131,16 @@ export default function ConversationsPage() {
               style={{ borderLeft: `3px solid ${channelColor}`, }}
             >
               {/* Avatar */}
-              <div className="conv-avatar" style={{ background: conv.customer?.profile_pic_url ? "transparent" : "var(--accent-gradient)", position: "relative" }}>
-                {conv.customer?.profile_pic_url ? (
-                  <img src={conv.customer.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+              <div className="conv-avatar" style={{ background: hasValidAvatar(conv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)", position: "relative" }}>
+                {hasValidAvatar(conv.customer?.profile_pic_url) ? (
+                  <img
+                    src={conv.customer.profile_pic_url}
+                    alt=""
+                    onError={() => markAvatarFailed(conv.customer.profile_pic_url)}
+                    style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+                  />
                 ) : (
-                  conv.customer?.name?.split(" ").map(n => n[0]).join("") || "?"
+                  getInitials(conv.customer?.name)
                 )}
                 {/* Channel indicator */}
                 <span style={{
@@ -2150,15 +2220,16 @@ export default function ConversationsPage() {
                       </span>
                     );
                   })()}
+                  {conv.ai_paused && (
+                    <span title="AI paused" style={{ fontSize: 9, padding: "1px 6px", borderRadius: 6, background: "rgba(248,165,50,0.16)", color: "var(--accent-orange)", fontWeight: 700, letterSpacing: "0.02em" }}>
+                      PAUSED
+                    </span>
+                  )}
                 </div>
               </div>
 
               {conv.unread_count > 0 && (
                 <span className="conv-unread" style={{ animation: "pulse-badge 2s ease-in-out infinite" }}>{conv.unread_count}</span>
-              )}
-              {/* AI status indicator */}
-              {conv.ai_paused && (
-                <span title="AI paused" style={{ position: "absolute", top: 8, right: 8, fontSize: 10, padding: "2px 6px", borderRadius: 8, background: "rgba(248,165,50,0.15)", color: "var(--accent-orange)", fontWeight: 600 }}>PAUSED</span>
               )}
             </div>
           );
@@ -2216,11 +2287,16 @@ export default function ConversationsPage() {
                   <button type="button" className="chat-back-btn" onClick={() => setMobileChatOpen(false)} title="Back to conversations">
                     <ArrowLeft size={18} />
                   </button>
-                  <div className="conv-avatar" style={{ width: 36, height: 36, fontSize: 12, flexShrink: 0, background: activeConv.customer?.profile_pic_url ? "transparent" : "var(--accent-primary)" }}>
-                    {activeConv.customer?.profile_pic_url ? (
-                      <img src={activeConv.customer.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+                  <div className="conv-avatar" style={{ width: 36, height: 36, fontSize: 12, flexShrink: 0, background: hasValidAvatar(activeConv.customer?.profile_pic_url) ? "transparent" : "var(--accent-primary)" }}>
+                    {hasValidAvatar(activeConv.customer?.profile_pic_url) ? (
+                      <img
+                        src={activeConv.customer.profile_pic_url}
+                        alt=""
+                        onError={() => markAvatarFailed(activeConv.customer.profile_pic_url)}
+                        style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+                      />
                     ) : (
-                      activeConv.customer?.name?.split(" ").map(n => n[0]).join("")
+                      getInitials(activeConv.customer?.name)
                     )}
                   </div>
                   <div style={{ minWidth: 0 }}>
@@ -2741,13 +2817,18 @@ export default function ConversationsPage() {
           {/* Customer header */}
           <div style={{ padding: "var(--space-lg)", borderBottom: "1px solid var(--border-subtle)", textAlign: "center" }}>
             <div style={{
-              width: 56, height: 56, borderRadius: "50%", background: customerInfo?.profile_pic_url ? "transparent" : "var(--accent-gradient)",
+              width: 56, height: 56, borderRadius: "50%", background: hasValidAvatar(customerInfo?.profile_pic_url) ? "transparent" : "var(--accent-gradient)",
               display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20, fontWeight: 700, margin: "0 auto var(--space-sm)",
             }}>
-              {customerInfo?.profile_pic_url ? (
-                <img src={customerInfo.profile_pic_url} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+              {hasValidAvatar(customerInfo?.profile_pic_url) ? (
+                <img
+                  src={customerInfo.profile_pic_url}
+                  alt=""
+                  onError={() => markAvatarFailed(customerInfo.profile_pic_url)}
+                  style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
+                />
               ) : (
-                customerInfo?.name?.split(" ").map(n => n[0]).join("") || "?"
+                getInitials(customerInfo?.name)
               )}
             </div>
             <div style={{ fontWeight: 700 }}>{customerInfo?.name || "Unknown"}</div>

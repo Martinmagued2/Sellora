@@ -276,8 +276,8 @@ export default function MentionInput({
           position: "relative",
           flex: 1,
           display: "flex",
-          alignItems: "flex-end",
-          gap: 0,
+          alignItems: "center",
+          minWidth: 0,
         }}
       >
         <textarea
@@ -291,23 +291,25 @@ export default function MentionInput({
           disabled={disabled}
           placeholder={placeholder}
           rows={1}
-          className="copilot-mention-textarea"
+          className="copilot-mention-textarea copilot-composer-textarea"
           style={{
             width: "100%",
-            // NOTE: Do NOT set background/border/color here — let CSS handle it.
-            // Inline styles override CSS which made the textarea invisible.
+            background: "transparent",
+            border: "none",
+            color: "var(--text-primary)",
             outline: "none",
+            boxShadow: "none",
             resize: "none",
             fontFamily: "inherit",
-            fontSize: "14.5px",
-            lineHeight: "1.4",
-            padding: "14px 18px",
-            minHeight: "50px",
-            maxHeight: "120px",
+            fontSize: "14px",
+            lineHeight: "1.5",
+            padding: "9px 42px 9px 6px",
+            minHeight: "40px",
+            maxHeight: "140px",
           }}
         />
 
-        {/* @ button — visible always, gives users a clear way to trigger mentions */}
+        {/* @ button — cleanly aligned inside composer */}
         <button
           type="button"
           onClick={handleAtButtonClick}
@@ -316,25 +318,26 @@ export default function MentionInput({
           className="mention-trigger-btn"
           style={{
             position: "absolute",
-            right: 8,
-            bottom: 10,
+            right: 4,
+            top: "50%",
+            transform: "translateY(-50%)",
             width: 32,
             height: 32,
-            border: "none",
-            borderRadius: "50%",
+            border: "1px solid var(--border-subtle)",
+            borderRadius: 9,
             background: showDropdown
-              ? "linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%)"
-              : "rgba(108, 92, 231, 0.15)",
-            color: showDropdown ? "#fff" : "#6c5ce7",
+              ? "var(--accent-primary)"
+              : "rgba(255, 255, 255, 0.05)",
+            color: showDropdown ? "#fff" : "var(--text-secondary)",
             cursor: disabled ? "not-allowed" : "pointer",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            transition: "all 0.2s ease",
+            transition: "all 0.15s ease",
             zIndex: 2,
           }}
         >
-          <AtSign size={16} />
+          <AtSign size={15} />
         </button>
       </div>
 

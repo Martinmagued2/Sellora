@@ -396,13 +396,21 @@ export default function CopilotPage() {
   const regularChats = filteredChats.filter(c => !c.pinned);
 
   // ─── Render ───
-  const mobileHeight = isMobile ? "calc(100vh - 56px - 64px)" : "calc(100vh - 64px)";
-  const sidebarWidth = isMobile ? "85vw" : 280;
-  const sidebarMaxWidth = isMobile ? 320 : 280;
-  const inputPaddingBottom = isMobile ? "calc(12px + 64px + env(safe-area-inset-bottom))" : "20px";
+  const mobileHeight = isMobile ? "calc(100dvh - 56px - 64px)" : "calc(100vh - 58px)";
+  const sidebarWidth = isMobile ? "85vw" : 272;
+  const sidebarMaxWidth = isMobile ? 320 : 272;
+  const inputPaddingBottom = isMobile ? "calc(12px + 64px + env(safe-area-inset-bottom))" : "14px";
 
   return (
-    <div style={{ display: "flex", height: mobileHeight, overflow: "hidden", position: "relative" }}>
+    <div
+      style={{
+        display: "flex",
+        height: mobileHeight,
+        overflow: "hidden",
+        position: "relative",
+        margin: isMobile ? 0 : "calc(var(--space-xl) * -1)",
+      }}
+    >
       {/* ─── Chat History Sidebar ─── */}
       {/* On mobile: overlay drawer. On desktop: static sidebar. */}
       {sidebarOpen && (
@@ -831,16 +839,26 @@ export default function CopilotPage() {
 
         {/* Input area */}
         <div style={{
-          padding: `12px 16px ${inputPaddingBottom}`, borderTop: "1px solid var(--border-subtle)",
-          background: "var(--bg-card)",
+          padding: `12px 20px ${inputPaddingBottom}`,
+          borderTop: "1px solid var(--border-subtle)",
+          background: "var(--bg-primary)",
+          flexShrink: 0,
         }}>
           <form
             onSubmit={handleSubmit}
+            className="copilot-composer-shell"
             style={{
-              maxWidth: 900, margin: "0 auto", display: "flex", gap: 10,
-              alignItems: "flex-end",
-              background: "var(--bg-secondary)", borderRadius: 16,
-              border: "1px solid var(--border-subtle)", padding: "8px 8px 8px 16px",
+              maxWidth: 860,
+              margin: "0 auto",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              background: "var(--bg-secondary)",
+              borderRadius: 16,
+              border: "1px solid var(--border-medium)",
+              padding: "6px 8px 6px 10px",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.2)",
+              transition: "border-color 150ms ease, box-shadow 150ms ease",
             }}
           >
             <VoiceRecorder
@@ -865,19 +883,27 @@ export default function CopilotPage() {
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
+              title="Send message"
               style={{
-                width: 40, height: 40, borderRadius: 12, border: "none",
-                background: "linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%)",
-                color: "#fff", cursor: "pointer", display: "flex",
-                alignItems: "center", justifyContent: "center",
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                border: "none",
+                background: "var(--accent-primary)",
+                color: "#fff",
+                cursor: (!input.trim() || isLoading) ? "not-allowed" : "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
                 opacity: (!input.trim() || isLoading) ? 0.4 : 1,
                 flexShrink: 0,
+                transition: "opacity 150ms ease, background-color 150ms ease",
               }}
             >
-              {isLoading ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
+              {isLoading ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
             </button>
           </form>
-          <div style={{ textAlign: "center", fontSize: 10, color: "var(--text-tertiary)", marginTop: 6 }}>
+          <div style={{ textAlign: "center", fontSize: 11, color: "var(--text-tertiary)", marginTop: 8 }}>
             Press Enter to send · Shift+Enter for new line · Type @ to mention team members or customers
           </div>
         </div>
