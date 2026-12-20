@@ -448,7 +448,18 @@ BEGIN
   END LOOP;
 END $$;
 
--- Updated_at triggers (reuses update_updated_at_column() from migration 036)
+-- Self-contained updated_at trigger function (safe if migration 036 was not applied)
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$;
+
 DROP TRIGGER IF EXISTS update_social_comments_updated_at ON social_comments;
 CREATE TRIGGER update_social_comments_updated_at
   BEFORE UPDATE ON social_comments
