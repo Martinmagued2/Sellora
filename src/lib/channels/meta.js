@@ -156,34 +156,44 @@ export async function sendProductCard({ recipientId, product, pageId, accessToke
  * Supports both Instagram IGSIDs (name, username, profile_pic) and Facebook PSIDs (name, profile_pic).
  */
 export async function getUserProfile({ userId, accessToken, channel } = {}) {
-  try {
-    const fields = channel === "instagram" ? "name,username,profile_pic" : "name,profile_pic";
-    let response = await fetch(
-      `${META_API_URL}/${userId}?fields=${fields}`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-    );
+  if (!userId || !accessToken) return null;
 
-    // Fallback to basic fields if username is rejected for a specific user/token scope
-    if (!response.ok && channel === "instagram") {
-      response = await fetch(
-        `${META_API_URL}/${userId}?fields=name,profile_pic`,
+  const fieldAttempts =
+    channel === "instagram"
+      ? ["name,username,profile_pic", "username,profile_pic", "name,profile_pic", "profile_pic"]
+      : ["first_name,last_name,name,profile_pic", "name,profile_pic", "first_name,last_name,profile_pic", "profile_pic"];
+
+  let lastError = null;
+  for (const fields of fieldAttempts) {
+    try {
+      const response = await fetch(
+        `${META_API_URL}/${encodeURIComponent(userId)}?fields=${fields}`,
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
         }
       );
-    }
 
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
+      if (response.ok) {
+        const data = await response.json();
+        if (!data.name && (data.first_name || data.last_name)) {
+          data.name = [data.first_name, data.last_name].filter(Boolean).join(" ");
+        }
+        return data;
+      }
+
+      const errBody = await response.text().catch(() => "");
+      lastError = `${response.status} (${fields}): ${errBody.slice(0, 180)}`;
+    } catch (err) {
+      lastError = err.message;
+    }
   }
+
+  if (lastError) {
+    console.warn(`[META-PROFILE] Could not fetch ${channel || "meta"} profile for ${userId}: ${lastError}`);
+  }
+  return null;
 }
 
 /**

@@ -56,11 +56,22 @@ export default function CustomersPage() {
   // Enrichment Panel
   const [activeCustomer, setActiveCustomer] = useState(null);
   const [failedAvatars, setFailedAvatars] = useState({});
-  const markAvatarFailed = (url) => {
-    if (!url) return;
-    setFailedAvatars((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  const markAvatarFailed = (key) => {
+    if (!key) return;
+    setFailedAvatars((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
-  const hasValidAvatar = (url) => Boolean(url && !failedAvatars[url]);
+  const getAvatarSrc = (customer) => {
+    if (!customer) return null;
+    const ch = (customer.channel || customer.platform || "").toLowerCase();
+    if (customer.id && (ch === "instagram" || ch === "facebook")) {
+      return `/api/customers/${customer.id}/avatar`;
+    }
+    return customer.profile_pic_url || null;
+  };
+  const hasValidAvatar = (customer) => {
+    const src = getAvatarSrc(customer);
+    return Boolean(src && !failedAvatars[src]);
+  };
   const getInitials = (name) =>
     (name || "?")
       .trim()
@@ -349,15 +360,16 @@ export default function CustomersPage() {
                         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-sm)" }}>
                           <div style={{
                             width: 32, height: 32, borderRadius: "50%",
-                            background: hasValidAvatar(c.profile_pic_url) ? "transparent" : "var(--accent-gradient)", display: "flex",
+                            background: hasValidAvatar(c) ? "transparent" : "var(--accent-gradient)", display: "flex",
                             alignItems: "center", justifyContent: "center",
                             fontSize: 11, fontWeight: 700, flexShrink: 0,
                           }}>
-                            {hasValidAvatar(c.profile_pic_url) ? (
+                            {hasValidAvatar(c) ? (
                               <img
-                                src={c.profile_pic_url}
+                                src={getAvatarSrc(c)}
                                 alt=""
-                                onError={() => markAvatarFailed(c.profile_pic_url)}
+                                referrerPolicy="no-referrer"
+                                onError={() => markAvatarFailed(getAvatarSrc(c))}
                                 style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
                               />
                             ) : (

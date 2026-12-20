@@ -131,11 +131,24 @@ export default function ConversationsPage() {
   // Inbox mode: "dms" (default, existing DM experience) | "comments" (IG & FB Public Comments)
   const [inboxTab, setInboxTab] = useState("dms");
   const [failedAvatars, setFailedAvatars] = useState({});
-  const markAvatarFailed = (url) => {
-    if (!url) return;
-    setFailedAvatars((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  const markAvatarFailed = (key) => {
+    if (!key) return;
+    setFailedAvatars((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
-  const hasValidAvatar = (url) => Boolean(url && !failedAvatars[url]);
+  const getAvatarSrc = (customer, channel) => {
+    if (!customer) return null;
+    const ch = (channel || customer.channel || customer.platform || "").toLowerCase();
+    // Instagram & Facebook Meta CDN URLs expire and can be CORS/Referer blocked —
+    // route through our authenticated avatar proxy which auto-refreshes via Meta Graph API.
+    if (customer.id && (ch === "instagram" || ch === "facebook")) {
+      return `/api/customers/${customer.id}/avatar`;
+    }
+    return customer.profile_pic_url || null;
+  };
+  const hasValidAvatar = (customer, channel) => {
+    const src = getAvatarSrc(customer, channel);
+    return Boolean(src && !failedAvatars[src]);
+  };
   const getInitials = (name) =>
     (name || "?")
       .trim()
@@ -1185,9 +1198,9 @@ export default function ConversationsPage() {
                   }}
                 >
                   {/* Avatar */}
-                  <div className="mobile-conv-avatar" style={{ background: hasValidAvatar(conv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
-                    {hasValidAvatar(conv.customer?.profile_pic_url) ? (
-                      <img src={conv.customer.profile_pic_url} alt="" onError={() => markAvatarFailed(conv.customer.profile_pic_url)} />
+                  <div className="mobile-conv-avatar" style={{ background: hasValidAvatar(conv.customer, conv.channel) ? "transparent" : "var(--accent-gradient)" }}>
+                    {hasValidAvatar(conv.customer, conv.channel) ? (
+                      <img src={getAvatarSrc(conv.customer, conv.channel)} alt="" referrerPolicy="no-referrer" onError={() => markAvatarFailed(getAvatarSrc(conv.customer, conv.channel))} />
                     ) : (
                       getInitials(conv.customer?.name)
                     )}
@@ -1245,9 +1258,9 @@ export default function ConversationsPage() {
               </button>
 
               <div className="mobile-chat-header-info" onClick={() => setMobileView("profile")}>
-                <div className="mobile-chat-header-avatar" style={{ background: hasValidAvatar(activeConv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
-                  {hasValidAvatar(activeConv.customer?.profile_pic_url) ? (
-                    <img src={activeConv.customer.profile_pic_url} alt="" onError={() => markAvatarFailed(activeConv.customer.profile_pic_url)} />
+                <div className="mobile-chat-header-avatar" style={{ background: hasValidAvatar(activeConv.customer, activeConv.channel) ? "transparent" : "var(--accent-gradient)" }}>
+                  {hasValidAvatar(activeConv.customer, activeConv.channel) ? (
+                    <img src={getAvatarSrc(activeConv.customer, activeConv.channel)} alt="" referrerPolicy="no-referrer" onError={() => markAvatarFailed(getAvatarSrc(activeConv.customer, activeConv.channel))} />
                   ) : (
                     getInitials(activeConv.customer?.name)
                   )}
@@ -1567,9 +1580,9 @@ export default function ConversationsPage() {
               {/* Body */}
               <div className="mobile-profile-body">
                 {/* Avatar */}
-                <div className="mobile-profile-avatar" style={{ background: hasValidAvatar(customerInfo?.profile_pic_url) ? "transparent" : "var(--accent-gradient)" }}>
-                  {hasValidAvatar(customerInfo?.profile_pic_url) ? (
-                    <img src={customerInfo.profile_pic_url} alt="" onError={() => markAvatarFailed(customerInfo.profile_pic_url)} />
+                <div className="mobile-profile-avatar" style={{ background: hasValidAvatar(customerInfo, activeConv?.channel) ? "transparent" : "var(--accent-gradient)" }}>
+                  {hasValidAvatar(customerInfo, activeConv?.channel) ? (
+                    <img src={getAvatarSrc(customerInfo, activeConv?.channel)} alt="" referrerPolicy="no-referrer" onError={() => markAvatarFailed(getAvatarSrc(customerInfo, activeConv?.channel))} />
                   ) : (
                     getInitials(customerInfo?.name)
                   )}
@@ -2136,12 +2149,13 @@ export default function ConversationsPage() {
               style={{ borderLeft: `3px solid ${channelColor}`, }}
             >
               {/* Avatar */}
-              <div className="conv-avatar" style={{ background: hasValidAvatar(conv.customer?.profile_pic_url) ? "transparent" : "var(--accent-gradient)", position: "relative" }}>
-                {hasValidAvatar(conv.customer?.profile_pic_url) ? (
+              <div className="conv-avatar" style={{ background: hasValidAvatar(conv.customer, conv.channel) ? "transparent" : "var(--accent-gradient)", position: "relative" }}>
+                {hasValidAvatar(conv.customer, conv.channel) ? (
                   <img
-                    src={conv.customer.profile_pic_url}
+                    src={getAvatarSrc(conv.customer, conv.channel)}
                     alt=""
-                    onError={() => markAvatarFailed(conv.customer.profile_pic_url)}
+                    referrerPolicy="no-referrer"
+                    onError={() => markAvatarFailed(getAvatarSrc(conv.customer, conv.channel))}
                     style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
                   />
                 ) : (
@@ -2292,12 +2306,13 @@ export default function ConversationsPage() {
                   <button type="button" className="chat-back-btn" onClick={() => setMobileChatOpen(false)} title="Back to conversations">
                     <ArrowLeft size={18} />
                   </button>
-                  <div className="conv-avatar" style={{ width: 36, height: 36, fontSize: 12, flexShrink: 0, background: hasValidAvatar(activeConv.customer?.profile_pic_url) ? "transparent" : "var(--accent-primary)" }}>
-                    {hasValidAvatar(activeConv.customer?.profile_pic_url) ? (
+                  <div className="conv-avatar" style={{ width: 36, height: 36, fontSize: 12, flexShrink: 0, background: hasValidAvatar(activeConv.customer, activeConv.channel) ? "transparent" : "var(--accent-primary)" }}>
+                    {hasValidAvatar(activeConv.customer, activeConv.channel) ? (
                       <img
-                        src={activeConv.customer.profile_pic_url}
+                        src={getAvatarSrc(activeConv.customer, activeConv.channel)}
                         alt=""
-                        onError={() => markAvatarFailed(activeConv.customer.profile_pic_url)}
+                        referrerPolicy="no-referrer"
+                        onError={() => markAvatarFailed(getAvatarSrc(activeConv.customer, activeConv.channel))}
                         style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
                       />
                     ) : (
@@ -2822,14 +2837,15 @@ export default function ConversationsPage() {
           {/* Customer header */}
           <div style={{ padding: "var(--space-lg)", borderBottom: "1px solid var(--border-subtle)", textAlign: "center" }}>
             <div style={{
-              width: 56, height: 56, borderRadius: "50%", background: hasValidAvatar(customerInfo?.profile_pic_url) ? "transparent" : "var(--accent-gradient)",
+              width: 56, height: 56, borderRadius: "50%", background: hasValidAvatar(customerInfo, activeConv?.channel) ? "transparent" : "var(--accent-gradient)",
               display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20, fontWeight: 700, margin: "0 auto var(--space-sm)",
             }}>
-              {hasValidAvatar(customerInfo?.profile_pic_url) ? (
+              {hasValidAvatar(customerInfo, activeConv?.channel) ? (
                 <img
-                  src={customerInfo.profile_pic_url}
+                  src={getAvatarSrc(customerInfo, activeConv?.channel)}
                   alt=""
-                  onError={() => markAvatarFailed(customerInfo.profile_pic_url)}
+                  referrerPolicy="no-referrer"
+                  onError={() => markAvatarFailed(getAvatarSrc(customerInfo, activeConv?.channel))}
                   style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }}
                 />
               ) : (

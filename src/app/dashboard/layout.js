@@ -232,7 +232,11 @@ function DashboardShell({ children }) {
           return;
         }
         setUser(user);
-        const { data } = await supabase.from("accounts").select("plan, plan_status, subscription_ends_at, trial_ends_at").eq("id", user.id).single();
+        const { data } = await supabase
+          .from("accounts")
+          .select("plan, plan_status, subscription_ends_at, trial_ends_at, logo_url, business_name")
+          .eq("id", user.id)
+          .single();
         if (data) setAccountStatus(data);
       } catch {
         router.replace("/login");
@@ -327,8 +331,15 @@ function DashboardShell({ children }) {
     router.refresh();
   };
 
-  // Get initials for avatar
-  const userName = user?.user_metadata?.full_name || user?.user_metadata?.business_name || user?.email || "User";
+  // Get initials & logo for avatar
+  const [logoFailed, setLogoFailed] = useState(false);
+  const displayBusinessName =
+    accountStatus?.business_name ||
+    user?.user_metadata?.business_name ||
+    user?.user_metadata?.full_name ||
+    "My Store";
+  const businessLogoUrl = !logoFailed ? accountStatus?.logo_url || null : null;
+  const userName = displayBusinessName || user?.email || "User";
   const initials = userName.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
 
   const isExpired = accountStatus?.plan_status === "expired" || (accountStatus?.subscription_ends_at && new Date(accountStatus.subscription_ends_at) < new Date());
@@ -446,69 +457,132 @@ function DashboardShell({ children }) {
             )}
           </nav>
 
-          <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div className="sidebar-user" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-              <div className="sidebar-user-avatar" style={{ flexShrink: 0 }}>{initials}</div>
+          <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 12px 10px" }}>
+            {/* Row 1: Business Logo + Name + Email */}
+            <div className="sidebar-user" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, padding: "4px 2px" }}>
+              <div
+                className="sidebar-user-avatar"
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  flexShrink: 0,
+                  overflow: "hidden",
+                  background: businessLogoUrl ? "var(--bg-tertiary)" : "var(--accent-gradient)",
+                  border: "1px solid var(--border-subtle)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {businessLogoUrl ? (
+                  <img
+                    src={businessLogoUrl}
+                    alt={displayBusinessName}
+                    onError={() => setLogoFailed(true)}
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                ) : (
+                  initials
+                )}
+              </div>
               <div className="sidebar-user-info" style={{ minWidth: 0, flex: 1 }}>
                 <div
                   className="sidebar-user-name"
-                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={user?.user_metadata?.business_name || user?.user_metadata?.full_name || "My Store"}
+                  style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={displayBusinessName}
                 >
-                  {user?.user_metadata?.business_name || user?.user_metadata?.full_name || "My Store"}
+                  {displayBusinessName}
                 </div>
                 <div
                   className="sidebar-user-plan"
-                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  style={{ fontSize: 11, color: "var(--text-tertiary)", lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={user?.email || "Free Trial"}
                 >
                   {user?.email || "Free Trial"}
                 </div>
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <select
+
+            {/* Row 2: Single clean control bar (EN/AR/FR + Theme + Log Out) */}
+            <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
+              <div
+                role="group"
                 aria-label="Language"
-                value={lang}
-                onChange={(e) => setLang(e.target.value)}
                 style={{
-                  background: "var(--bg-glass)",
-                  border: "1px solid var(--border-subtle)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 2,
+                  padding: 2,
                   borderRadius: 8,
-                  color: "var(--text-secondary)",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  padding: "5px 10px",
-                  cursor: "pointer",
-                  flex: 1,
+                  background: "var(--bg-tertiary)",
+                  border: "1px solid var(--border-subtle)",
+                  flexShrink: 0,
                 }}
               >
-                <option value="en">English (EN)</option>
-                <option value="ar">العربية (AR)</option>
-                <option value="fr">Français (FR)</option>
-              </select>
-              <ThemeToggle />
+                {[
+                  { code: "en", label: "EN" },
+                  { code: "ar", label: "AR" },
+                  { code: "fr", label: "FR" },
+                ].map((item) => {
+                  const active = lang === item.code;
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => setLang(item.code)}
+                      style={{
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "3px 6px",
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        letterSpacing: "0.02em",
+                        cursor: "pointer",
+                        background: active ? "var(--bg-card)" : "transparent",
+                        color: active ? "var(--text-primary)" : "var(--text-tertiary)",
+                        boxShadow: active ? "0 1px 2px rgba(0,0,0,0.25)" : "none",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <ThemeToggle size={28} />
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="sidebar-logout-btn"
+                style={{
+                  marginLeft: "auto",
+                  height: 28,
+                  padding: "0 9px",
+                  borderRadius: 7,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  background: "rgba(255, 255, 255, 0.04)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                }}
+                title={t("nav_logout", "Log Out")}
+              >
+                <LogOut size={13} />
+                <span>{t("nav_logout", "Log Out")}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="sidebar-link sidebar-logout-btn"
-              style={{
-                width: "100%",
-                background: "rgba(255, 255, 255, 0.04)",
-                border: "1px solid var(--border-subtle)",
-                color: "var(--text-secondary)",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-              title={t("nav_logout", "Log Out")}
-            >
-              <span className="sidebar-link-icon"><LogOut size={16} /></span>
-              {t("nav_logout", "Log Out")}
-            </button>
 
             {/* Social Media Links */}
-            <div style={{ display: "flex", justifyContent: "center", gap: 12, paddingTop: "var(--space-md)", borderTop: "1px solid var(--border-subtle)" }}>
+            <div style={{ display: "flex", justifyContent: "center", gap: 14, paddingTop: 6, borderTop: "1px solid var(--border-subtle)" }}>
               <a
                 href="https://www.instagram.com/shop__sellora"
                 target="_blank"

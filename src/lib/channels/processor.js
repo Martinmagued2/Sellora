@@ -250,7 +250,7 @@ export async function processIncomingMessage({
       if (senderName && senderName !== "Unknown" && customer.name === "Unknown") {
         updates.name = senderName;
       }
-      if (senderProfilePic && !customer.profile_pic_url) {
+      if (senderProfilePic && senderProfilePic !== customer.profile_pic_url) {
         updates.profile_pic_url = senderProfilePic;
       }
       if (Object.keys(updates).length > 0) {
