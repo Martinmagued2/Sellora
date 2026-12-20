@@ -10,7 +10,7 @@ import {
   FileText, AlertCircle, Zap, ChevronDown, MessageSquare,
   Megaphone, AlertTriangle, BellOff, Mic, MicOff, Image as ImageIcon,
   ArrowLeft, Filter, Hand, ThumbsUp, ThumbsDown, Pause, Play,
-  Shield, Eye, Flag, TrendingUp,
+  Shield, Eye, Flag, TrendingUp, Inbox,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useEffectiveAccount } from "@/lib/account-context";
