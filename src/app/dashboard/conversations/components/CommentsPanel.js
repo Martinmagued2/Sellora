@@ -283,7 +283,18 @@ export default function CommentsPanel({ onBackToDMs = null }) {
   };
 
   return (
-    <div className="comments-panel-root" style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%", overflow: "hidden" }}>
+    <div
+      className="comments-panel-root"
+      style={{
+        gridColumn: "1 / -1",
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        width: "100%",
+        minWidth: 0,
+        overflow: "hidden",
+      }}
+    >
       {/* Top Toolbar */}
       <div
         style={{
@@ -416,9 +427,9 @@ export default function CommentsPanel({ onBackToDMs = null }) {
             fontSize: 12,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
             <strong>Channel &amp; Webhook Diagnostics</strong>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               {commentsOAuthEnabled && (
                 <>
                   <a href="/api/auth/meta-connect?platform=facebook&enable_comments=1" className="btn btn-secondary btn-sm" style={{ textDecoration: "none", fontSize: 11 }}>

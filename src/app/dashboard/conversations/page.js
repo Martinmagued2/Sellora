@@ -1958,7 +1958,12 @@ export default function ConversationsPage() {
     <div
       className="conversations-layout inbox-v2"
       style={{
-        gridTemplateColumns: dockInfoPanel ? "290px minmax(0, 1fr) 310px" : "290px minmax(0, 1fr)",
+        gridTemplateColumns:
+          inboxTab === "comments"
+            ? "minmax(0, 1fr)"
+            : dockInfoPanel
+              ? "290px minmax(0, 1fr) 310px"
+              : "290px minmax(0, 1fr)",
         position: "relative",
       }}
     >
