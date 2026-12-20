@@ -22,6 +22,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
 import { dispatchWebhook } from "@/lib/webhooks";
+import { notify } from "@/lib/notifications";
 import { sanitizeUntrustedData } from "./security";
 
 let _supabase = null;
@@ -562,7 +563,7 @@ function buildGetOrderStatusTool(accountId, customerId) {
 // 1. SALES AGENT TOOLS (Read + Confirmed Order Creation Write)
 // ═════════════════════════════════════════════════════════════════════════════
 
-export const createSalesTools = (accountId, customerId) => {
+export const createSalesTools = (accountId, customerId, conversationId = null) => {
   return {
     search_products: buildSearchProductsTool(accountId),
     recommend_products: buildRecommendProductsTool(accountId),
@@ -872,6 +873,10 @@ export const createSalesTools = (accountId, customerId) => {
         shipping_address: z.string().optional(),
         paymentMethod: z.enum(["cod", "vodafone_cash", "instapay"]).optional(),
         payment_method: z.enum(["cod", "vodafone_cash", "instapay"]).optional(),
+        customerName: z.string().optional(),
+        customer_name: z.string().optional(),
+        customerPhone: z.string().optional(),
+        customer_phone: z.string().optional(),
         coupon_code: z.string().optional(),
       }),
       execute: async ({
@@ -881,6 +886,10 @@ export const createSalesTools = (accountId, customerId) => {
         shipping_address,
         paymentMethod,
         payment_method,
+        customerName,
+        customer_name,
+        customerPhone,
+        customer_phone,
         coupon_code,
       }) => {
         if (!accountId || !customerId) {
@@ -1129,6 +1138,92 @@ export const createSalesTools = (accountId, customerId) => {
             .update({ payment_link: checkoutUrl })
             .eq("id", order.id)
             .eq("account_id", accountId);
+        }
+
+        // 6. Automatically increment customer total_orders & total_spent and save contact details
+        let resolvedCustomerName = String(customerName || customer_name || "").trim();
+        const resolvedCustomerPhone = String(customerPhone || customer_phone || "").trim();
+        try {
+          const { data: custRow } = await supabase
+            .from("customers")
+            .select("id, name, phone, address, total_orders, total_spent")
+            .eq("id", customerId)
+            .eq("account_id", accountId)
+            .maybeSingle();
+
+          if (custRow) {
+            if (!resolvedCustomerName && custRow.name) resolvedCustomerName = custRow.name;
+            const customerUpdates = {
+              total_orders: (Number(custRow.total_orders) || 0) + 1,
+              total_spent: Number(((Number(custRow.total_spent) || 0) + Number(total)).toFixed(2)),
+              last_active_at: new Date().toISOString(),
+            };
+            if (resolvedCustomerPhone && !custRow.phone) customerUpdates.phone = resolvedCustomerPhone;
+            if (finalShippingAddress && !custRow.address) customerUpdates.address = finalShippingAddress;
+            if (resolvedCustomerName && (!custRow.name || custRow.name === "Customer" || custRow.name.startsWith("User "))) {
+              customerUpdates.name = resolvedCustomerName;
+            }
+            await supabase
+              .from("customers")
+              .update(customerUpdates)
+              .eq("id", customerId)
+              .eq("account_id", accountId);
+          }
+        } catch (custErr) {
+          console.warn("[create_order] Failed to update customer order count:", custErr?.message);
+        }
+
+        // 7. Automatically flag the conversation with new_order tag so merchants spot it immediately in Inbox
+        if (conversationId) {
+          try {
+            const { data: convRow } = await supabase
+              .from("conversations")
+              .select("id, tags, status")
+              .eq("id", conversationId)
+              .eq("account_id", accountId)
+              .maybeSingle();
+
+            if (convRow) {
+              const nextTags = Array.from(
+                new Set([
+                  ...(Array.isArray(convRow.tags) ? convRow.tags : []),
+                  "new_order",
+                  `order:${order.order_number}`,
+                ])
+              );
+              const convUpdates = { tags: nextTags };
+              if (convRow.status === "new") convUpdates.status = "in_progress";
+              await supabase
+                .from("conversations")
+                .update(convUpdates)
+                .eq("id", conversationId)
+                .eq("account_id", accountId);
+            }
+          } catch (convErr) {
+            console.warn("[create_order] Failed to flag conversation:", convErr?.message);
+          }
+        }
+
+        // 8. Automatically notify the merchant about the new AI order
+        try {
+          const itemSummary = dbItems.map((i) => `${i.qty}x ${i.name}`).join(", ");
+          notify({
+            accountId,
+            type: "new_order",
+            title: `New Order #${order.order_number}`,
+            message: `${resolvedCustomerName || "Customer"} ordered ${itemSummary} (${total.toFixed(2)} ${currency}, ${finalPaymentMethod.toUpperCase()}).`,
+            link: "/dashboard/orders",
+            metadata: {
+              order_id: order.id,
+              order_number: order.order_number,
+              customer_id: customerId,
+              conversation_id: conversationId,
+              total: Number(total.toFixed(2)),
+              currency,
+            },
+          }).catch(() => {});
+        } catch {
+          // Non-blocking
         }
 
         dispatchWebhook(accountId, "order.created", {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   MessageSquare, Send, Search, Eye, EyeOff, Trash2, ShieldAlert,
   Bot, RefreshCw, CheckCircle, AlertTriangle, Settings, X, Plus,
@@ -94,30 +94,36 @@ export default function CommentsPanel({ onBackToDMs = null }) {
         const res = await fetch(`/api/comments?${params.toString()}`);
         const data = await res.json();
         if (res.ok) {
-          setComments(data.comments || []);
+          const list = data.comments || [];
+          setComments(list);
           setCanModerate(Boolean(data.canModerate));
           setCanReconcile(Boolean(data.canReconcile));
           setCommentsOAuthEnabled(Boolean(data.commentsOAuthEnabled));
           setMigrationPending(Boolean(data.migrationPending));
           if (withDiag && data.diagnostics) setDiagnostics(data.diagnostics);
-          if (!selectedId && data.comments?.length > 0) {
-            setSelectedId(data.comments[0].id);
-          }
+          setSelectedId((prev) => {
+            if (prev && list.some((c) => c.id === prev)) return prev;
+            return list[0]?.id || null;
+          });
         }
       } catch (err) {
         console.error("[CommentsPanel] Load error:", err);
       }
       setLoading(false);
     },
-    [channelFilter, statusFilter, search, selectedId]
+    [channelFilter, statusFilter, search]
   );
 
+  // Initial load with diagnostics once; subsequent filter/search changes skip slow Meta Graph diagnostics
+  const initialDiagLoadedRef = useRef(false);
   useEffect(() => {
-    (async () => {
-      await Promise.resolve();
-      await loadComments(true);
-    })();
-  }, [loadComments]);
+    const shouldLoadDiag = !initialDiagLoadedRef.current;
+    initialDiagLoadedRef.current = true;
+    const timer = setTimeout(() => {
+      loadComments(shouldLoadDiag);
+    }, search ? 220 : 0);
+    return () => clearTimeout(timer);
+  }, [loadComments, search]);
 
   const loadRules = async () => {
     try {
@@ -308,24 +314,70 @@ export default function CommentsPanel({ onBackToDMs = null }) {
           background: "var(--bg-secondary)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           {onBackToDMs && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onBackToDMs}>
-              DMs
-            </button>
+            <div
+              style={{
+                display: "inline-grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 4,
+                padding: 3,
+                borderRadius: 8,
+                background: "var(--bg-tertiary)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={onBackToDMs}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 5,
+                  padding: "5px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  border: "none",
+                  cursor: "pointer",
+                  background: "transparent",
+                  color: "var(--text-tertiary)",
+                }}
+              >
+                DMs
+              </button>
+              <button
+                type="button"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 5,
+                  padding: "5px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  border: "none",
+                  cursor: "default",
+                  background: "var(--bg-card)",
+                  color: "var(--text-primary)",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
+                }}
+              >
+                <MessageSquare size={12} /> Comments
+              </button>
+            </div>
           )}
-          <span style={{ fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <MessageSquare size={16} style={{ color: "var(--accent-primary-light)" }} />
-            Public Comments
-          </span>
           <span
             style={{
-              fontSize: 11,
+              fontSize: 11.5,
               padding: "2px 8px",
               borderRadius: 6,
               background: "var(--bg-tertiary)",
               color: "var(--text-secondary)",
               fontWeight: 600,
+              fontVariantNumeric: "tabular-nums",
             }}
           >
             {comments.length}

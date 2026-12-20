@@ -7041,7 +7041,8 @@ html[data-theme="light"] .bottom-nav {
 
 .page-content {
   padding: 28px 32px 48px;
-  max-width: 1400px;
+  width: 100%;
+  max-width: none;
 }
 
 @media (max-width: 768px) {
@@ -7243,10 +7244,11 @@ html[data-theme="light"] .bottom-nav {
   border-radius: 0 !important;
 }
 
-/* Ensure dashboard content spans cleanly without awkward left-aligned dead void */
+/* Ensure dashboard content spans full width cleanly on all pages */
 .dashboard-layout .page-content {
-  max-width: 100%;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
 }
 
 /* ---------- Form Controls ---------- */

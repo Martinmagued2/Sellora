@@ -214,10 +214,10 @@ export default function AiOperationsPage() {
       {/* ─── TAB 1: AGENT PERFORMANCE ANALYTICS ─── */}
       {activeTab === "analytics" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
             <select
               className="form-input"
-              style={{ width: "auto", minWidth: 140, fontSize: "13px" }}
+              style={{ width: "auto", fontSize: "13px" }}
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
             >
@@ -227,7 +227,7 @@ export default function AiOperationsPage() {
             </select>
             <select
               className="form-input"
-              style={{ width: "auto", minWidth: 150, fontSize: "13px" }}
+              style={{ width: "auto", fontSize: "13px" }}
               value={agentFilter}
               onChange={(e) => setAgentFilter(e.target.value)}
             >
@@ -238,7 +238,7 @@ export default function AiOperationsPage() {
             </select>
             <select
               className="form-input"
-              style={{ width: "auto", minWidth: 150, fontSize: "13px" }}
+              style={{ width: "auto", fontSize: "13px" }}
               value={channelFilter}
               onChange={(e) => setChannelFilter(e.target.value)}
             >
@@ -256,7 +256,7 @@ export default function AiOperationsPage() {
             </div>
           ) : analytics ? (
             <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "14px" }}>
                 {[
                   { label: "AI Conversations", value: analytics.overview.totalConversations },
                   { label: "Messages Processed", value: analytics.overview.messagesProcessed },

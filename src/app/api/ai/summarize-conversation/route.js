@@ -90,28 +90,25 @@ ${conversationText}
 
 Provide a brief summary (2-3 sentences) like: "This customer asked about X, ordered Y, hasn't paid yet" or "Customer inquired about product Z, AI recommended options, no order placed."`;
 
-    const providers = buildProviderChain();
+    const model = buildStandaloneProvider();
 
-    if (providers.length === 0) {
+    if (!model) {
       return NextResponse.json({ error: "No AI providers configured" }, { status: 500 });
     }
 
     let summary = null;
     let lastError = null;
 
-    for (const provider of providers) {
-      try {
-        const result = await generateText({
-          model: provider.model,
-          prompt,
-          maxTokens: 200,
-        });
-        summary = result.text;
-        if (summary && summary.trim()) break;
-      } catch (providerError) {
-        lastError = providerError;
-        console.warn(`[summarize-conversation] ${provider.name} failed:`, providerError.message);
-      }
+    try {
+      const result = await generateText({
+        model,
+        prompt,
+        maxTokens: 250,
+      });
+      summary = result.text?.trim() || null;
+    } catch (providerError) {
+      lastError = providerError;
+      console.warn("[summarize-conversation] AI provider failed:", providerError.message);
     }
 
     if (!summary) {

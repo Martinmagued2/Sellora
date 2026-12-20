@@ -598,13 +598,14 @@ export default function ConversationsPage() {
         body: JSON.stringify({ conversation_id: activeConv.id }),
       });
       const data = await res.json();
-      if (res.ok && data.success) {
+      if (res.ok && data.success && data.summary) {
         setConversationSummary(data.summary);
       } else {
-        console.error("Summarize failed:", data.error);
+        setConversationSummary(`Unable to summarize: ${data.error || "Please try again."}`);
       }
     } catch (err) {
       console.error("Summarize error:", err);
+      setConversationSummary("Unable to summarize right now. Please try again.");
     }
     setSummarizing(false);
   };
@@ -987,6 +988,7 @@ export default function ConversationsPage() {
   const renderMessage = (msg) => (
     <div
       key={msg.id}
+      data-msg-id={msg.id}
       className={`chat-msg ${msg.direction === "incoming" ? "incoming" : msg.is_ai ? "ai-reply" : "outgoing"}`}
     >
       {msg.is_ai && (
@@ -2204,6 +2206,14 @@ export default function ConversationsPage() {
                       background: "rgba(255, 82, 82, 0.15)", color: "var(--accent-red)",
                     }}>🔴</span>
                   )}
+                  {(conv.tags || []).includes("new_order") && (
+                    <span style={{
+                      fontSize: 9, padding: "1px 6px", borderRadius: 6, fontWeight: 700,
+                      background: "rgba(59, 165, 92, 0.16)", color: "#3BA55C", display: "inline-flex", alignItems: "center", gap: 3,
+                    }}>
+                      <ShoppingBag size={9} /> New Order
+                    </span>
+                  )}
                   {(conv.tags || []).some(t => t.startsWith("escalated:")) && (
                     <span style={{
                       fontSize: 9, padding: "1px 6px", borderRadius: 6, fontWeight: 600,
@@ -2448,7 +2458,17 @@ export default function ConversationsPage() {
                   );
                 })()}
 
-                {/* Escalation / negative sentiment badges */}
+                {/* New Order / Escalation / negative sentiment badges */}
+                {(activeConv.tags || []).includes("new_order") && (
+                  <span style={{
+                    display: "inline-flex", alignItems: "center", gap: 4,
+                    padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                    background: "rgba(59, 165, 92, 0.14)", color: "#3BA55C",
+                    border: "1px solid rgba(59, 165, 92, 0.35)",
+                  }}>
+                    <ShoppingBag size={12} /> New Order
+                  </span>
+                )}
                 {(activeConv.tags || []).some(t => t.startsWith("escalated:")) && (
                   <span style={{
                     display: "inline-flex", alignItems: "center", gap: 4,
@@ -2471,6 +2491,24 @@ export default function ConversationsPage() {
                 )}
               </div>
             </div>
+
+            {/* ── In-conversation Search Bar ── */}
+            <ConversationSearch
+              messages={messages}
+              isOpen={showConvSearch}
+              onClose={() => setShowConvSearch(false)}
+              onJumpTo={(msgId) => {
+                const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+                if (el) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  el.style.outline = "2px solid var(--accent-primary)";
+                  el.style.borderRadius = "12px";
+                  setTimeout(() => {
+                    el.style.outline = "";
+                  }, 1600);
+                }
+              }}
+            />
 
             {/* ── Messages ── */}
             <div className="chat-messages">

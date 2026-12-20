@@ -561,12 +561,12 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {/* ═══ Revenue & Operations KPIs ═══ */}
+      {/* ═══ Top KPIs ═══ */}
       <div className="stats-grid" style={{ marginBottom: "var(--space-lg)" }}>
         {[
           { icon: <DollarSign size={18} />, color: "green", value: `${stats.revenue.toLocaleString()} EGP`, label: "Total Revenue", trend: salesData?.revenueTrend },
-          { icon: <ShoppingBag size={18} />, color: "purple", value: (stats.totalOrders || 0).toLocaleString(), label: "Total Orders", trend: null },
-          { icon: <CreditCard size={18} />, color: "blue", value: `${Math.round(stats.avgOrderValue || 0).toLocaleString()} EGP`, label: "Avg Order Value", trend: null },
+          { icon: <Target size={18} />, color: "purple", value: `${stats.conversionRate}%`, label: "Conversion Rate", trend: null },
+          { icon: <Clock size={18} />, color: "blue", value: stats.avgResponseTime > 0 ? formatTime(stats.avgResponseTime) : "—", label: "Avg Response Time", trend: null },
           { icon: <Bot size={18} />, color: "orange", value: `${stats.aiPct}%`, label: "AI Resolution", trend: null },
         ].map((s, i) => (
           <div key={i} className="stat-card">
@@ -1458,7 +1458,7 @@ export default function AnalyticsPage() {
                       </div>
                       {aiData?.aiPerformanceByHour ? (
                         <>
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 4 }}>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(40px, 1fr))", gap: 3 }}>
                             {aiData?.aiPerformanceByHour.map((h, i) => {
                               const maxMsgs = Math.max(...aiData?.aiPerformanceByHour.map(x => x.messages), 1);
                               const intensity = h.messages / maxMsgs;

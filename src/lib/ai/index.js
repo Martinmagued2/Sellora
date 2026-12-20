@@ -410,7 +410,7 @@ export async function generateAIReply({
       case "sales":
       default:
         systemPrompt = getSalesAgentPrompt(businessName, country, effectivePersonality);
-        tools = createSalesTools(accountId, customerId);
+        tools = createSalesTools(accountId, customerId, conversationId);
         break;
     }
 

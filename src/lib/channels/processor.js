@@ -260,16 +260,17 @@ export async function processIncomingMessage({
     }
 
     // ─── 3. Find or create conversation ───
+    // Keep all active/flagged conversations (including needs_attention & escalated) in the SAME thread
     let { data: conversation } = await getSupabase()
       .from("conversations")
       .select("*")
       .eq("account_id", account.id)
       .eq("customer_id", customer.id)
       .eq("channel", channel)
-      .in("status", ["new", "open", "in_progress", "waiting_customer"])
+      .in("status", ["new", "open", "in_progress", "waiting_customer", "needs_attention", "escalated"])
       .order("created_at", { ascending: false })
       .limit(1)
-      .single();
+      .maybeSingle();
 
     if (!conversation) {
       const { data: newConv } = await getSupabase()

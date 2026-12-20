@@ -705,28 +705,13 @@ export default function ProductsPage() {
                     {product.stock === 0 ? "Out of stock" : `${product.stock} in stock`}
                   </span>
                 </div>
-                <div
-                  className="product-card-actions"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    marginTop: "var(--space-sm)",
-                    paddingTop: "var(--space-sm)",
-                    borderTop: "1px solid var(--border-subtle)",
-                  }}
+                <div className="product-card-actions" style={{ display: "flex", gap: "var(--space-xs)", marginTop: "var(--space-sm)", opacity: 0, transition: "opacity 0.2s ease" }}
+                  onMouseEnter={(e) => e.currentTarget.style.opacity = 1}
                 >
-                  <button
-                    type="button"
-                    className="topbar-btn"
-                    title="View"
-                    onClick={() => setViewProduct(product)}
-                    style={{ width: 30, height: 30 }}
-                  >
-                    <ImageIcon size={14} />
+                  <button className="topbar-btn" title="View" onClick={() => setViewProduct(product)} style={{ width: 28, height: 28 }}>
+                    <ImageIcon size={13} />
                   </button>
                   <button
-                    type="button"
                     className="topbar-btn"
                     title="Share to WhatsApp"
                     onClick={() => {
@@ -741,27 +726,15 @@ export default function ProductsPage() {
                         window.open(url, "_blank", "noopener,noreferrer");
                       });
                     }}
-                    style={{ width: 30, height: 30, color: "#25D366" }}
+                    style={{ width: 28, height: 28, color: "#25D366" }}
                   >
-                    <Share2 size={14} />
+                    <Share2 size={13} />
                   </button>
-                  <button
-                    type="button"
-                    className="topbar-btn"
-                    title="Edit"
-                    onClick={() => handleEdit(product)}
-                    style={{ width: 30, height: 30 }}
-                  >
-                    <Edit size={14} />
+                  <button className="topbar-btn" title="Edit" onClick={() => handleEdit(product)} style={{ width: 28, height: 28 }}>
+                    <Edit size={13} />
                   </button>
-                  <button
-                    type="button"
-                    className="topbar-btn"
-                    title="Delete"
-                    onClick={() => handleDelete(product.id, product.image_urls)}
-                    style={{ width: 30, height: 30, marginLeft: "auto", color: "var(--accent-red)" }}
-                  >
-                    <Trash2 size={14} />
+                  <button className="topbar-btn" title="Delete" onClick={() => handleDelete(product.id, product.image_urls)} style={{ width: 28, height: 28 }}>
+                    <Trash2 size={13} />
                   </button>
                 </div>
               </div>
