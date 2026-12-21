@@ -57,7 +57,7 @@ export async function POST(req, { params }) {
     // Verify the conversation belongs to this user's account (or their team's account)
     const { data: conv, error: convErr } = await admin
       .from("conversations")
-      .select("id, account_id, status, assigned_to")
+      .select("id, account_id, status, assigned_to, tags")
       .eq("id", conversationId)
       .single();
 
@@ -139,6 +139,35 @@ export async function POST(req, { params }) {
         update.snoozed_until = null;
         update.snoozed_by = null;
         break;
+      case "acknowledge_escalation": {
+        const nowIso = new Date().toISOString();
+        update.escalation_status = "acknowledged";
+        update.escalation_acknowledged_at = nowIso;
+        update.escalation_acknowledged_by = user.id;
+        eventType = "escalation_acknowledged";
+        eventMeta = { acknowledged_at: nowIso };
+        break;
+      }
+      case "resolve_escalation": {
+        const nowIso = new Date().toISOString();
+        const nextStatus = payload.nextStatus === "resolved" ? "resolved" : "in_progress";
+        const cleanedTags = (Array.isArray(conv.tags) ? conv.tags : []).filter(
+          (t) => !String(t).startsWith("escalated:") && !String(t).startsWith("escalation:")
+        );
+        update.escalation_status = "resolved";
+        update.escalation_resolved_at = nowIso;
+        update.escalation_resolved_by = user.id;
+        update.status = nextStatus;
+        update.tags = cleanedTags;
+        if (payload.resumeAi !== false) {
+          update.ai_paused = false;
+          update.ai_paused_until = null;
+          update.ai_paused_by = null;
+        }
+        eventType = "escalation_resolved";
+        eventMeta = { resolved_at: nowIso, nextStatus, resumedAi: payload.resumeAi !== false };
+        break;
+      }
       case "close":
         update.status = "closed";
         break;
@@ -146,11 +175,34 @@ export async function POST(req, { params }) {
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
     }
 
-    // Apply the update
-    const { error: updateErr } = await admin
+    // Apply the update (with graceful fallback if migration 084 columns are not yet applied)
+    let { error: updateErr } = await admin
       .from("conversations")
       .update(update)
       .eq("id", conversationId);
+
+    if (
+      updateErr &&
+      (action === "acknowledge_escalation" || action === "resolve_escalation") &&
+      /column .* does not exist|schema cache/i.test(updateErr.message || "")
+    ) {
+      const legacyUpdate =
+        action === "resolve_escalation"
+          ? {
+              status: update.status,
+              tags: update.tags,
+              ai_paused: false,
+              ai_paused_until: null,
+              ai_paused_by: null,
+              escalation_reason: null,
+            }
+          : { status: "needs_attention" };
+      const fallbackRes = await admin
+        .from("conversations")
+        .update(legacyUpdate)
+        .eq("id", conversationId);
+      updateErr = fallbackRes.error;
+    }
 
     if (updateErr) {
       console.error("[CONV-CONTROL] update failed:", updateErr);

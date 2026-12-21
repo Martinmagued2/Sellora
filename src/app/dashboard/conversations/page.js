@@ -51,6 +51,17 @@ const STATUS_OPTIONS = [
   { value: "closed", label: "Closed", color: "var(--text-tertiary)" },
 ];
 
+const ESCALATION_CATEGORY_LABELS = {
+  customer_frustration: "Customer Frustration",
+  refund_request: "Refund Request",
+  payment_issue: "Payment Issue",
+  order_issue: "Order Issue",
+  repeated_failure: "Repeated Failure",
+  human_request: "Human Request",
+  legal_or_compliance: "Urgent Compliance",
+  general: "Needs Attention",
+};
+
 // ─── Priority levels (Human Handoff) ───
 const PRIORITY_OPTIONS = [
   { value: "low", label: "Low", color: "var(--text-tertiary)", icon: "🟢" },
@@ -1007,15 +1018,114 @@ export default function ConversationsPage() {
     return teamMembers.find((m) => m.id === uid) || null;
   };
 
+  const [collapsedEscalationNotes, setCollapsedEscalationNotes] = useState({});
+  const [escalationActionBusy, setEscalationActionBusy] = useState(false);
+
+  const handleEscalationAction = async (action) => {
+    if (!activeConv?.id || escalationActionBusy) return;
+    setEscalationActionBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${activeConv.id}/control`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (res.ok) {
+        await refreshActiveConv();
+      }
+    } catch (err) {
+      console.warn("[EscalationAction] Failed:", err.message);
+    } finally {
+      setEscalationActionBusy(false);
+    }
+  };
+
+  const jumpToMessage = (msgId) => {
+    if (!msgId) return;
+    const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.style.outline = "2px solid #ef4444";
+      el.style.borderRadius = "12px";
+      setTimeout(() => {
+        el.style.outline = "";
+      }, 1800);
+    }
+  };
+
   const statusColor = STATUS_OPTIONS.find((s) => s.value === activeConv?.status)?.color || "var(--text-tertiary)";
 
   // ─── Shared: Render a single message ───
-  const renderMessage = (msg) => (
+  const renderMessage = (msg) => {
+    const isEscalatedMsg = Boolean(
+      msg.is_escalated ||
+        (activeConv?.escalation_message_id && activeConv.escalation_message_id === msg.id)
+    );
+    const escCategory = msg.escalation_category || activeConv?.escalation_category || "general";
+    const escCategoryLabel = ESCALATION_CATEGORY_LABELS[escCategory] || "Needs Attention";
+    const escExplanation = msg.escalation_reason || activeConv?.escalation_reason || null;
+    const noteExpanded = !collapsedEscalationNotes[msg.id];
+
+    return (
     <div
       key={msg.id}
       data-msg-id={msg.id}
       className={`chat-msg ${msg.direction === "incoming" ? "incoming" : msg.is_ai ? "ai-reply" : "outgoing"}`}
+      style={
+        isEscalatedMsg
+          ? {
+              borderLeft: "3px solid #ef4444",
+              background: "rgba(239, 68, 68, 0.06)",
+              borderRadius: 12,
+              padding: "8px 10px",
+              boxShadow: "inset 0 0 0 1px rgba(239, 68, 68, 0.22)",
+            }
+          : undefined
+      }
     >
+      {isEscalatedMsg && (
+        <div style={{ marginBottom: 6 }}>
+          <button
+            type="button"
+            onClick={() =>
+              setCollapsedEscalationNotes((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+            }
+            title="Click to toggle AI escalation explanation"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              padding: "2px 8px",
+              borderRadius: 6,
+              fontSize: 10.5,
+              fontWeight: 700,
+              background: "rgba(239, 68, 68, 0.16)",
+              color: "#f87171",
+              border: "1px solid rgba(239, 68, 68, 0.35)",
+              cursor: "pointer",
+            }}
+          >
+            <AlertTriangle size={11} />
+            <span>Escalated · {escCategoryLabel}</span>
+          </button>
+          {noteExpanded && escExplanation && (
+            <div
+              style={{
+                marginTop: 5,
+                padding: "6px 9px",
+                borderRadius: 8,
+                fontSize: 11.5,
+                lineHeight: 1.4,
+                color: "var(--text-secondary)",
+                background: "rgba(239, 68, 68, 0.09)",
+                border: "1px solid rgba(239, 68, 68, 0.22)",
+              }}
+            >
+              <strong style={{ color: "#f87171" }}>Why AI escalated:</strong> {escExplanation}
+            </div>
+          )}
+        </div>
+      )}
       {msg.is_ai && (
         <div className="ai-label" style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 6 }}>
           <Bot size={11} /> AI Auto-Reply
@@ -1116,7 +1226,8 @@ export default function ConversationsPage() {
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   // ═══════════════════════════════════════════════════════
   //  MOBILE RENDERING
@@ -2537,6 +2648,90 @@ export default function ConversationsPage() {
 
             {/* ── Messages ── */}
             <div className="chat-messages">
+              {/* Conversation-Level Escalation Context Bar */}
+              {(activeConv.status === "needs_attention" ||
+                activeConv.escalation_status === "open" ||
+                activeConv.escalation_status === "acknowledged") && (
+                <div
+                  style={{
+                    margin: "8px 16px 4px",
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "rgba(239, 68, 68, 0.08)",
+                    border: "1px solid rgba(239, 68, 68, 0.28)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 9, minWidth: 0, flex: 1 }}>
+                    <AlertTriangle size={15} style={{ color: "#f87171", marginTop: 2, flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 2 }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: "#f87171" }}>
+                          {ESCALATION_CATEGORY_LABELS[activeConv.escalation_category] || "Needs Human Attention"}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 600,
+                            padding: "1px 6px",
+                            borderRadius: 5,
+                            background:
+                              activeConv.escalation_status === "acknowledged"
+                                ? "rgba(248, 165, 50, 0.16)"
+                                : "rgba(239, 68, 68, 0.16)",
+                            color:
+                              activeConv.escalation_status === "acknowledged"
+                                ? "var(--accent-orange)"
+                                : "#f87171",
+                          }}
+                        >
+                          {activeConv.escalation_status === "acknowledged" ? "Acknowledged" : "Open"}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 }}>
+                        {activeConv.escalation_reason || "AI flagged this conversation for human follow-up."}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+                    {activeConv.escalation_message_id && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => jumpToMessage(activeConv.escalation_message_id)}
+                        style={{ height: 27, padding: "0 9px", fontSize: 11 }}
+                      >
+                        Jump to message
+                      </button>
+                    )}
+                    {activeConv.escalation_status !== "acknowledged" && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={escalationActionBusy}
+                        onClick={() => handleEscalationAction("acknowledge_escalation")}
+                        style={{ height: 27, padding: "0 9px", fontSize: 11 }}
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={escalationActionBusy}
+                      onClick={() => handleEscalationAction("resolve_escalation")}
+                      style={{ height: 27, padding: "0 10px", fontSize: 11, gap: 4 }}
+                    >
+                      <Check size={12} /> Resolve
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Conversation Summary Banner */}
               {conversationSummary && (
                 <div style={{

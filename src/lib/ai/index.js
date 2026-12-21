@@ -163,6 +163,7 @@ export async function generateAIReplyWithVision({
   conversationHistory = [],
   plan = "starter",
   mediaUrls = [],
+  triggeringMessageId = null,
 }) {
   try {
     // 1. Analyze all images first
@@ -192,6 +193,7 @@ export async function generateAIReplyWithVision({
       businessName,
       conversationHistory,
       plan,
+      triggeringMessageId,
     });
 
     // Tag the result as having used vision
@@ -214,6 +216,7 @@ export async function generateAIReplyWithVision({
       businessName,
       conversationHistory,
       plan,
+      triggeringMessageId,
     });
   }
 }
@@ -270,6 +273,7 @@ export async function generateAIReply({
   plan = "starter",
   channel = "unknown",
   platformMessageId = null,
+  triggeringMessageId = null,
 }) {
   try {
     const startedAt = Date.now();
@@ -333,6 +337,8 @@ export async function generateAIReply({
           category: routingResult.complaintCategory || "human_request",
           agent: "router",
           customerName,
+          sentiment,
+          triggeringMessageId,
           contextSummary: String(customerMessage || "").slice(0, 200),
         });
       }
@@ -362,7 +368,9 @@ export async function generateAIReply({
         urgency: "high",
         shouldEscalate: true,
         needsHumanAttention: true,
-        escalationReason: escReason,
+        escalationReason: escResult?.explanation || escReason,
+        escalationCategory: escResult?.category || "human_request",
+        escalationMessageId: triggeringMessageId,
         escalationResult: escResult,
         toolCalls: null,
         confidence: 100,
@@ -805,9 +813,14 @@ Automated tool execution is unavailable for this reply.
           category: routingResult?.complaintCategory || activeAgent,
           agent: activeAgent,
           customerName,
+          sentiment,
+          triggeringMessageId,
           contextSummary: String(customerMessage || "").slice(0, 200),
         }
       );
+      if (escalationResult?.explanation) {
+        escalationReason = escalationResult.explanation;
+      }
     }
 
     // 6. Track A/B test impression if applicable
@@ -994,6 +1007,8 @@ Automated tool execution is unavailable for this reply.
       toolCalls,
       needsHumanAttention,
       escalationReason,
+      escalationCategory: escalationResult?.category || null,
+      escalationMessageId: triggeringMessageId,
       escalationResult,
       confidence,
       abTestVariant: abTestVariant?.name || null,

@@ -157,20 +157,95 @@ export function humanReplyDelay(replyText = "") {
 }
 
 /**
+ * Normalize escalation category and produce a concise, actionable explanation
+ * explaining WHAT happened and WHY human intervention is needed.
+ */
+export function normalizeEscalationDetails({ reason, category, sentiment, customerMessage } = {}) {
+  const rawReason = String(reason || "").trim();
+  const rawCategory = String(category || "").trim().toLowerCase();
+  const combined = `${rawCategory} ${rawReason} ${String(customerMessage || "")}`.toLowerCase();
+
+  let normalizedCategory = "general";
+  if (
+    rawCategory === "refund_request" ||
+    /refund|return|money back|exchange|استرجاع|استرداد/.test(combined)
+  ) {
+    normalizedCategory = "refund_request";
+  } else if (
+    rawCategory === "payment_issue" ||
+    /payment|charged twice|overcharg|billing|instapay|vodafone|discrepancy|receipt|تحويل|دفع/.test(combined)
+  ) {
+    normalizedCategory = "payment_issue";
+  } else if (
+    rawCategory === "human_request" ||
+    /human|manager|supervisor|real person|speak to someone|representative|موظف|خدمة عملاء|مدير/.test(combined)
+  ) {
+    normalizedCategory = "human_request";
+  } else if (
+    rawCategory === "legal_or_compliance" ||
+    /lawyer|legal|sue|authorities|police|fraud|scam|report you|بلاغ|محامي|نصب/.test(combined)
+  ) {
+    normalizedCategory = "legal_or_compliance";
+  } else if (
+    rawCategory === "order_issue" ||
+    /damaged|broken|wrong item|missing item|delayed|late delivery|never arrived|مكسور|تالف|متأخر|غلط/.test(combined)
+  ) {
+    normalizedCategory = "order_issue";
+  } else if (
+    rawCategory === "repeated_failure" ||
+    /repeated|multiple attempts|unable to resolve|keep asking|still not fixed|failed/.test(combined)
+  ) {
+    normalizedCategory = "repeated_failure";
+  } else if (
+    rawCategory === "customer_frustration" ||
+    sentiment === "urgent" ||
+    sentiment === "negative" ||
+    /angry|frustrated|unacceptable|terrible|worst|horrible|upset|complaint|غاضب|سيء/.test(combined)
+  ) {
+    normalizedCategory = "customer_frustration";
+  }
+
+  const genericReasonPattern = /^(escalated by ai|auto-escalated|needs attention|needs human attention|human handoff|escalated)$/i;
+  let explanation = rawReason;
+
+  if (!explanation || genericReasonPattern.test(explanation) || /^auto-escalated:\s*(negative|urgent)\s*sentiment/i.test(explanation)) {
+    const defaultsByCategory = {
+      refund_request: "Customer explicitly requested a refund or return that requires human review and approval.",
+      payment_issue: "Customer reported a payment or billing issue that requires manual verification.",
+      human_request: "Customer explicitly asked to speak with a human agent.",
+      legal_or_compliance: "Customer raised a serious compliance or legal concern requiring immediate human attention.",
+      order_issue: "Customer reported an order, delivery, or product quality issue that needs manual resolution.",
+      repeated_failure: "AI was unable to fully resolve the customer's issue and handed off for human follow-up.",
+      customer_frustration: "Customer expressed strong frustration or urgency and needs empathetic human follow-up.",
+      general: "Customer message requires human review to provide an accurate resolution.",
+    };
+    explanation = defaultsByCategory[normalizedCategory] || defaultsByCategory.general;
+  }
+
+  // Keep concise and readable (<= 240 chars)
+  if (explanation.length > 240) {
+    explanation = `${explanation.slice(0, 237)}...`;
+  }
+
+  return { category: normalizedCategory, explanation };
+}
+
+/**
  * Mark a conversation as escalated to the human queue.
  *
  * Production Escalation Workflow:
- *  1. Prevents duplicate escalation notifications if already escalated.
- *  2. Marks conversation `ai_paused = TRUE` (4-hour auto-resume) + `status = "needs_attention"`.
- *  3. Persists a structured escalation record in `conversation_events` with urgency & context.
- *  4. Notifies the merchant through Sellora's existing notification infrastructure (`notify`).
- *  5. Returns explicit `{ success, escalated, alreadyEscalated, merchantNotified, error }`
- *     so callers never falsely claim a human was notified when the workflow failed.
+ *  1. NEVER creates a new conversation — updates the existing conversation in place.
+ *  2. Flags the exact triggering customer message (`messages.is_escalated`, category, explanation).
+ *  3. Prevents duplicate escalation notifications if already escalated (idempotent).
+ *  4. Marks conversation `ai_paused = TRUE` (4-hour auto-resume), `status = "needs_attention"`,
+ *     `escalation_status = "open"`, `escalation_category`, `escalation_reason`, `escalation_message_id`, `escalated_at`.
+ *  5. Persists a structured escalation record in `conversation_events` with urgency, category & triggering_message_id.
+ *  6. Notifies the merchant ONCE through Sellora's existing notification infrastructure (`notify`).
  *
  * @param {string} conversationId
  * @param {string} reason - why the escalation happened
  * @param {string|null} [accountId]
- * @param {Object} [options] - { urgency, category, agent, customerName, contextSummary }
+ * @param {Object} [options] - { urgency, category, agent, customerName, contextSummary, triggeringMessageId, sentiment }
  */
 export async function escalateToHuman(conversationId, reason, accountId = null, options = {}) {
   if (!conversationId) {
@@ -186,46 +261,140 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
   try {
     const supabase = getSupabase();
     const urgency = options.urgency || "high";
-    const category = options.category || "general";
     const agent = options.agent || "support";
     const contextSummary = options.contextSummary || null;
+    const triggeringMessageId = options.triggeringMessageId || null;
+    const nowIso = new Date().toISOString();
 
-    // 1. Duplicate escalation guard
-    const { data: existingConv } = await supabase
+    const { category, explanation } = normalizeEscalationDetails({
+      reason,
+      category: options.category,
+      sentiment: options.sentiment,
+      customerMessage: contextSummary,
+    });
+
+    // 1. Fetch existing conversation for duplicate-escalation idempotency & tag preservation
+    let existingConv = null;
+    const { data: convData, error: convFetchErr } = await supabase
       .from("conversations")
-      .select("id, account_id, ai_paused, status, escalation_reason")
+      .select("id, account_id, ai_paused, status, tags, escalation_reason, escalation_status, escalation_message_id")
       .eq("id", conversationId)
       .maybeSingle();
 
+    if (!convFetchErr && convData) {
+      existingConv = convData;
+    } else {
+      // Fallback if migration 084 columns haven't been applied yet
+      const { data: legacyConv } = await supabase
+        .from("conversations")
+        .select("id, account_id, ai_paused, status, tags, escalation_reason")
+        .eq("id", conversationId)
+        .maybeSingle();
+      existingConv = legacyConv || null;
+    }
+
     const resolvedAccountId = accountId || existingConv?.account_id || null;
 
-    if (existingConv?.ai_paused && existingConv?.status === "needs_attention") {
+    // 1b. Flag the exact triggering message in `messages` (best-effort if migration 084 applied)
+    if (triggeringMessageId) {
+      try {
+        await supabase
+          .from("messages")
+          .update({
+            is_escalated: true,
+            escalation_category: category,
+            escalation_reason: explanation,
+            escalated_at: nowIso,
+          })
+          .eq("id", triggeringMessageId)
+          .eq("conversation_id", conversationId);
+      } catch (msgFlagErr) {
+        console.warn("[AI-HELPERS] Message escalation flag warning:", msgFlagErr?.message);
+      }
+    }
+
+    const alreadyOpenEscalation =
+      existingConv?.status === "needs_attention" &&
+      (existingConv?.ai_paused === true ||
+        existingConv?.escalation_status === "open" ||
+        existingConv?.escalation_status === "acknowledged");
+
+    if (alreadyOpenEscalation) {
+      // Idempotent: update triggering message reference if a new triggering message arrived,
+      // but NEVER create a new conversation or send duplicate notifications.
+      if (triggeringMessageId && existingConv?.escalation_message_id !== triggeringMessageId) {
+        try {
+          await supabase
+            .from("conversations")
+            .update({
+              escalation_message_id: triggeringMessageId,
+              escalation_reason: explanation,
+              escalation_category: category,
+              escalated_at: nowIso,
+            })
+            .eq("id", conversationId);
+        } catch {
+          // Ignore if migration 084 not yet applied
+        }
+      }
       return {
         success: true,
         escalated: true,
         alreadyEscalated: true,
         merchantNotified: false,
+        category,
+        explanation,
+        triggeringMessageId,
       };
     }
 
     const fourHoursFromNow = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+    const existingTags = Array.isArray(existingConv?.tags) ? existingConv.tags : [];
+    const nextTags = Array.from(new Set([...existingTags, "escalated:ai"]));
 
-    // 2. Persist conversation escalation state (scoped to accountId when available)
-    let updateQuery = supabase
-      .from("conversations")
-      .update({
-        ai_paused: true,
-        ai_paused_until: fourHoursFromNow,
-        escalation_reason: reason,
-        status: "needs_attention",
-      })
-      .eq("id", conversationId);
+    // 2. Persist conversation escalation state on the ORIGINAL conversation (never creates a new chat)
+    const richUpdate = {
+      ai_paused: true,
+      ai_paused_until: fourHoursFromNow,
+      escalation_reason: explanation,
+      escalation_category: category,
+      escalation_status: "open",
+      escalation_message_id: triggeringMessageId,
+      escalated_at: nowIso,
+      escalation_acknowledged_at: null,
+      escalation_acknowledged_by: null,
+      escalation_resolved_at: null,
+      escalation_resolved_by: null,
+      status: "needs_attention",
+      tags: nextTags,
+    };
 
+    let updateQuery = supabase.from("conversations").update(richUpdate).eq("id", conversationId);
     if (resolvedAccountId) {
       updateQuery = updateQuery.eq("account_id", resolvedAccountId);
     }
 
-    const { error: updateErr } = await updateQuery;
+    let { error: updateErr } = await updateQuery;
+
+    // Backward-compatible fallback if migration 084 columns are not yet in DB schema
+    if (updateErr && /column .* does not exist|schema cache/i.test(updateErr.message || "")) {
+      let legacyQuery = supabase
+        .from("conversations")
+        .update({
+          ai_paused: true,
+          ai_paused_until: fourHoursFromNow,
+          escalation_reason: explanation,
+          status: "needs_attention",
+          tags: nextTags,
+        })
+        .eq("id", conversationId);
+      if (resolvedAccountId) {
+        legacyQuery = legacyQuery.eq("account_id", resolvedAccountId);
+      }
+      const fallbackRes = await legacyQuery;
+      updateErr = fallbackRes.error;
+    }
+
     if (updateErr) {
       console.error("[AI-HELPERS] escalateToHuman DB update failed:", updateErr.message);
       return {
@@ -237,17 +406,18 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
       };
     }
 
-    // 3. Persist structured escalation event
+    // 3. Persist structured escalation event (audit trail + fallback metadata store)
     if (resolvedAccountId) {
       const { error: eventErr } = await supabase.from("conversation_events").insert({
         conversation_id: conversationId,
         account_id: resolvedAccountId,
         event_type: "escalated",
         metadata: {
-          reason,
-          urgency,
+          reason: explanation,
           category,
+          urgency,
           agent,
+          triggering_message_id: triggeringMessageId,
           context_summary: contextSummary,
           auto_resume_at: fourHoursFromNow,
         },
@@ -257,7 +427,7 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
       }
     }
 
-    // 4. Notify merchant using existing notification infrastructure
+    // 4. Notify merchant ONCE using existing notification infrastructure
     let merchantNotified = false;
     if (resolvedAccountId) {
       try {
@@ -265,13 +435,15 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
         const notifyRes = await notify({
           accountId: resolvedAccountId,
           type: "escalation",
-          title: `Human Handoff Needed (${urgency.toUpperCase()})`,
-          message: `${options.customerName ? `${options.customerName}: ` : ""}${reason}`,
+          title: `Needs Attention (${urgency.toUpperCase()})`,
+          message: `${options.customerName ? `${options.customerName}: ` : ""}${explanation}`,
+          link: `/dashboard/conversations?id=${conversationId}`,
           data: {
             conversationId,
-            reason,
-            urgency,
+            triggeringMessageId,
+            reason: explanation,
             category,
+            urgency,
             agent,
           },
         });
@@ -282,7 +454,7 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
     }
 
     console.log(
-      `[AI-HELPERS] Conversation ${conversationId} escalated to human (notified=${merchantNotified}): ${reason}`
+      `[AI-HELPERS] Conversation ${conversationId} escalated to human (category=${category}, msgId=${triggeringMessageId || "none"}, notified=${merchantNotified}): ${explanation}`
     );
 
     return {
@@ -290,6 +462,9 @@ export async function escalateToHuman(conversationId, reason, accountId = null, 
       escalated: true,
       alreadyEscalated: false,
       merchantNotified,
+      category,
+      explanation,
+      triggeringMessageId,
     };
   } catch (err) {
     console.error("[AI-HELPERS] escalateToHuman failed:", err.message);

@@ -301,20 +301,24 @@ export async function processIncomingMessage({
       }
     }
 
-    // ─── 5. Store the incoming message ───
+    // ─── 5. Store the incoming message (capture its ID so escalations can flag the exact triggering message) ───
     const messageType = mediaUrls.length > 0 ? "image" : "text";
-    const { error: insertError } = await getSupabase().from("messages").insert({
-      conversation_id: conversation.id,
-      account_id: account.id,
-      direction: "incoming",
-      content: text,
-      type: messageType,
-      media_urls: mediaUrls.length > 0 ? mediaUrls : null,
-      platform_message_id: platformMessageId,
-      intent: intent,
-      sentiment: sentiment,
-      is_ai: false,
-    });
+    const { data: insertedIncomingMsg, error: insertError } = await getSupabase()
+      .from("messages")
+      .insert({
+        conversation_id: conversation.id,
+        account_id: account.id,
+        direction: "incoming",
+        content: text,
+        type: messageType,
+        media_urls: mediaUrls.length > 0 ? mediaUrls : null,
+        platform_message_id: platformMessageId,
+        intent: intent,
+        sentiment: sentiment,
+        is_ai: false,
+      })
+      .select("id")
+      .single();
 
     if (insertError) {
       if (insertError.code === "23505") {
@@ -324,6 +328,8 @@ export async function processIncomingMessage({
       console.error("Failed to insert incoming message:", insertError);
       throw insertError;
     }
+
+    const incomingMessageId = insertedIncomingMsg?.id || null;
 
     // ─── 5.5 Dispatch Webhook (Plan check happens inside webhooks.js, but we do a quick check here too) ───
     const limits = getPlanLimits(account.plan || "starter");
@@ -956,6 +962,7 @@ export async function processIncomingMessage({
                   conversationHistory: history,
                   plan: account.plan,
                   mediaUrls,
+                  triggeringMessageId: incomingMessageId,
                 })
               : await generateAIReply({
                   accountId: account.id,
@@ -968,6 +975,9 @@ export async function processIncomingMessage({
                   businessName: account.business_name,
                   conversationHistory: history,
                   plan: account.plan,
+                  channel,
+                  platformMessageId,
+                  triggeringMessageId: incomingMessageId,
                 });
           } catch (aiErr) {
             console.error(`[PROCESSOR] AI generation threw: ${aiErr.message}`);
@@ -1048,15 +1058,28 @@ export async function processIncomingMessage({
             return;
           }
 
-          // ─── B5: Auto-escalate on negative/urgent sentiment (Fix #4) ───
-          // If the customer is clearly angry/frustrated, route to a human
-          if (aiResult?.sentiment === "negative" || aiResult?.sentiment === "urgent") {
+          // ─── B5: Auto-escalate on negative/urgent sentiment (idempotent via escalateToHuman) ───
+          if (
+            (aiResult?.sentiment === "negative" || aiResult?.sentiment === "urgent") &&
+            !aiResult?.escalationResult?.escalated
+          ) {
             console.log(`[PROCESSOR] ${aiResult.sentiment} sentiment → escalating to human`);
-            // Still send the AI's reply (it might be a good de-escalation), but flag for human follow-up
             await escalateToHuman(
               conversation.id,
-              `Auto-escalated: ${aiResult.sentiment} sentiment detected`,
-              account.id
+              aiResult.escalationReason ||
+                (aiResult.sentiment === "urgent"
+                  ? "Customer sent an urgent message requiring immediate human attention."
+                  : "Customer expressed frustration and needs empathetic human follow-up."),
+              account.id,
+              {
+                urgency: aiResult.sentiment === "urgent" ? "urgent" : "high",
+                category: "customer_frustration",
+                agent: aiResult.agent || "support",
+                customerName: customer.name,
+                sentiment: aiResult.sentiment,
+                triggeringMessageId: incomingMessageId,
+                contextSummary: String(text || "").slice(0, 200),
+              }
             );
           }
 
@@ -1241,80 +1264,56 @@ export async function processIncomingMessage({
 
             console.log(`[PROCESSOR] AI auto-reply generated and ${deliverySuccess ? 'delivered' : 'saved (delivery failed)'} for conversation ${conversation.id}`);
 
-            // ─── Step 10c: Handle AI Escalation (notify owner) ───
+            // ─── Step 10c: Handle AI Escalation (idempotent — avoids duplicate notifications) ───
             if (aiResult.needsHumanAttention && aiResult.escalationReason) {
               try {
-                console.log(`[PROCESSOR] AI ESCALATION detected for conversation ${conversation.id}: ${aiResult.escalationReason}`);
-
-                // 1. Update conversation status to "needs_attention" and add escalation tag
-                const currentTags = conversation.tags || [];
-                const escalationTag = "escalated:ai";
-                const reasonTag = `escalation:${aiResult.escalationReason.substring(0, 50)}`;
-                const newTags = [...new Set([...currentTags, escalationTag, reasonTag])];
-
-                await getSupabase()
-                  .from("conversations")
-                  .update({
-                    status: "needs_attention",
-                    tags: newTags,
-                  })
-                  .eq("id", conversation.id);
-
-                // 2. Store escalation notification for the owner (resilient to missing table)
-                try {
-                  await getSupabase().from("notifications").insert({
-                    account_id: account.id,
-                    type: "ai_escalation",
-                    title: "AI Needs Your Help",
-                    message: `Customer "${customer.name || 'Unknown'}" in a ${channel} conversation needs human attention: ${aiResult.escalationReason}`,
-                    data: {
-                      conversation_id: conversation.id,
-                      customer_id: customer.id,
-                      customer_name: customer.name,
-                      channel: channel,
-                      escalation_reason: aiResult.escalationReason,
-                      original_message: text?.substring(0, 200),
-                      ai_reply_preview: aiReply?.substring(0, 200),
-                      intent: aiResult.intent,
+                // Only run escalateToHuman if generateAIReply did not already persist it
+                let escRes = aiResult.escalationResult;
+                if (!escRes?.escalated) {
+                  escRes = await escalateToHuman(
+                    conversation.id,
+                    aiResult.escalationReason,
+                    account.id,
+                    {
+                      urgency: aiResult.urgency || "high",
+                      category: aiResult.escalationCategory || "general",
+                      agent: aiResult.agent || "support",
+                      customerName: customer.name,
                       sentiment: aiResult.sentiment,
-                    },
-                    read: false,
-                  });
-                } catch (notifErr) {
-                  console.warn(`[PROCESSOR] Failed to store notification (table may not exist yet):`, notifErr.message);
-                  console.warn(`[PROCESSOR] Run migration: /api/admin/setup-db?adminKey=<YOUR_ADMIN_KEY>`);
+                      triggeringMessageId: incomingMessageId,
+                      contextSummary: String(text || "").slice(0, 200),
+                    }
+                  );
                 }
 
-                // 3. Send email notification to the owner (best-effort)
-                try {
-                  const { data: accountEmail } = await getSupabase()
-                    .from("accounts")
-                    .select("email, notify_escalations")
-                    .eq("id", account.id)
-                    .single();
+                // Send email alert ONLY on fresh (non-duplicate) escalations
+                if (escRes?.escalated && !escRes?.alreadyEscalated) {
+                  try {
+                    const { data: accountEmail } = await getSupabase()
+                      .from("accounts")
+                      .select("email, notify_escalations")
+                      .eq("id", account.id)
+                      .single();
 
-                  if (accountEmail?.notify_escalations !== false) {
-                    // Fire and forget — don't block the pipeline
-                    fetch(`${process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : ''}/api/notifications/email`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        accountId: account.id,
-                        type: "ai_escalation",
-                        to: accountEmail?.email,
-                        customerName: customer.name || "A customer",
-                        channel,
-                        reason: aiResult.escalationReason,
-                        conversationId: conversation.id,
-                      }),
-                    }).catch(() => {}); // Silently ignore email failures
+                    if (accountEmail?.notify_escalations !== false) {
+                      fetch(`${process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : ''}/api/notifications/email`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          accountId: account.id,
+                          type: "ai_escalation",
+                          to: accountEmail?.email,
+                          customerName: customer.name || "A customer",
+                          channel,
+                          reason: escRes.explanation || aiResult.escalationReason,
+                          conversationId: conversation.id,
+                        }),
+                      }).catch(() => {});
+                    }
+                  } catch (emailErr) {
+                    console.warn(`[PROCESSOR] Escalation email failed:`, emailErr.message);
                   }
-                } catch (emailErr) {
-                  // Email notification failure should not block anything
-                  console.warn(`[PROCESSOR] Escalation email failed:`, emailErr.message);
                 }
-
-                console.log(`[PROCESSOR] Escalation notification stored for account ${account.id}, conversation ${conversation.id}`);
               } catch (escalationErr) {
                 console.error(`[PROCESSOR] Failed to process AI escalation:`, escalationErr.message);
               }

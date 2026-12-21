@@ -55,9 +55,13 @@ You MUST include the exact text [ESCALATE: reason] at the END of your reply if A
 When you escalate:
 - Still provide a helpful, empathetic response to the customer first.
 - End your message naturally (e.g. "I've also notified our team so they can assist you further").
-- Then append [ESCALATE: brief reason] as the VERY LAST line of your reply.
+- Then append [ESCALATE: short specific explanation] as the VERY LAST line of your reply.
+- The explanation MUST state WHAT happened and WHY human intervention is needed in 1 short sentence (never just "Escalated by AI").
+  • Good: "[ESCALATE: Customer is frustrated because their order has been delayed twice.]"
+  • Good: "[ESCALATE: Customer explicitly requested a refund and requires human approval.]"
+  • Good: "[ESCALATE: Customer reported a payment discrepancy that needs manual verification.]"
+  • Good: "[ESCALATE: Customer explicitly asked to speak with a human agent.]"
 - The escalation tag will be automatically removed before the customer sees it.
-- Example: "I'm sorry to hear about the issue with your order. Let me check on this for you. I've also notified our team so they can assist you further. [ESCALATE: Customer reports damaged item, needs replacement]"
 - NEVER include [ESCALATE] if the situation is simple and you can fully resolve it yourself.
 `;
 
