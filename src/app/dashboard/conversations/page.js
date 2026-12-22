@@ -2646,110 +2646,122 @@ export default function ConversationsPage() {
               }}
             />
 
-            {/* ── Messages ── */}
-            <div className="chat-messages">
-              {/* Conversation-Level Escalation Context Bar */}
-              {(activeConv.status === "needs_attention" ||
-                activeConv.escalation_status === "open" ||
-                activeConv.escalation_status === "acknowledged") && (
-                <div
-                  style={{
-                    margin: "8px 16px 4px",
-                    padding: "10px 14px",
-                    borderRadius: 10,
-                    background: "rgba(239, 68, 68, 0.08)",
-                    border: "1px solid rgba(239, 68, 68, 0.28)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "flex-start", gap: 9, minWidth: 0, flex: 1 }}>
-                    <AlertTriangle size={15} style={{ color: "#f87171", marginTop: 2, flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 2 }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: "#f87171" }}>
-                          {ESCALATION_CATEGORY_LABELS[activeConv.escalation_category] || "Needs Human Attention"}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 600,
-                            padding: "1px 6px",
-                            borderRadius: 5,
-                            background:
-                              activeConv.escalation_status === "acknowledged"
-                                ? "rgba(248, 165, 50, 0.16)"
-                                : "rgba(239, 68, 68, 0.16)",
-                            color:
-                              activeConv.escalation_status === "acknowledged"
-                                ? "var(--accent-orange)"
-                                : "#f87171",
-                          }}
-                        >
-                          {activeConv.escalation_status === "acknowledged" ? "Acknowledged" : "Open"}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                        {activeConv.escalation_reason || "AI flagged this conversation for human follow-up."}
-                      </div>
+            {/* ── Pinned Escalation Context Bar (always visible — no scrolling needed) ── */}
+            {(activeConv.status === "needs_attention" ||
+              activeConv.escalation_status === "open" ||
+              activeConv.escalation_status === "acknowledged") && (
+              <div
+                style={{
+                  flexShrink: 0,
+                  padding: "9px 16px",
+                  background: "rgba(239, 68, 68, 0.08)",
+                  borderBottom: "1px solid rgba(239, 68, 68, 0.25)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 9, minWidth: 0, flex: 1 }}>
+                  <AlertTriangle size={15} style={{ color: "#f87171", marginTop: 2, flexShrink: 0 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 2 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: "#f87171" }}>
+                        {ESCALATION_CATEGORY_LABELS[activeConv.escalation_category] || "Needs Human Attention"}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 600,
+                          padding: "1px 6px",
+                          borderRadius: 5,
+                          background:
+                            activeConv.escalation_status === "acknowledged"
+                              ? "rgba(248, 165, 50, 0.16)"
+                              : "rgba(239, 68, 68, 0.16)",
+                          color:
+                            activeConv.escalation_status === "acknowledged"
+                              ? "var(--accent-orange)"
+                              : "#f87171",
+                        }}
+                      >
+                        {activeConv.escalation_status === "acknowledged" ? "Acknowledged" : "Open"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 }}>
+                      {activeConv.escalation_reason || "AI flagged this conversation for human follow-up."}
                     </div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
-                    {activeConv.escalation_message_id && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => jumpToMessage(activeConv.escalation_message_id)}
-                        style={{ height: 27, padding: "0 9px", fontSize: 11 }}
-                      >
-                        Jump to message
-                      </button>
-                    )}
-                    {activeConv.escalation_status !== "acknowledged" && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={escalationActionBusy}
-                        onClick={() => handleEscalationAction("acknowledge_escalation")}
-                        style={{ height: 27, padding: "0 9px", fontSize: 11 }}
-                      >
-                        Acknowledge
-                      </button>
-                    )}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+                  {activeConv.escalation_message_id && (
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={escalationActionBusy}
-                      onClick={() => handleEscalationAction("resolve_escalation")}
-                      style={{ height: 27, padding: "0 10px", fontSize: 11, gap: 4 }}
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => jumpToMessage(activeConv.escalation_message_id)}
+                      style={{ height: 27, padding: "0 9px", fontSize: 11 }}
                     >
-                      <Check size={12} /> Resolve
+                      Jump to message
                     </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Conversation Summary Banner */}
-              {conversationSummary && (
-                <div style={{
-                  margin: "8px 16px", padding: "10px 14px", background: "rgba(108, 92, 231, 0.08)",
-                  border: "1px solid rgba(108, 92, 231, 0.2)", borderRadius: 12,
-                  fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5,
-                  display: "flex", alignItems: "flex-start", gap: 8,
-                }}>
-                  <FileText size={14} style={{ color: "var(--accent-primary-light)", flexShrink: 0, marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontWeight: 600, color: "var(--accent-primary-light)", fontSize: 10, marginBottom: 2, textTransform: "uppercase" }}>AI Summary</div>
-                    {conversationSummary}
-                  </div>
-                  <button onClick={() => setConversationSummary("")} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-tertiary)", padding: 0, marginLeft: "auto", flexShrink: 0 }}>
-                    <X size={12} />
+                  )}
+                  {activeConv.escalation_status !== "acknowledged" && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={escalationActionBusy}
+                      onClick={() => handleEscalationAction("acknowledge_escalation")}
+                      style={{ height: 27, padding: "0 9px", fontSize: 11 }}
+                    >
+                      Acknowledge
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={escalationActionBusy}
+                    onClick={() => handleEscalationAction("resolve_escalation")}
+                    style={{ height: 27, padding: "0 10px", fontSize: 11, gap: 4 }}
+                  >
+                    <Check size={12} /> Resolve
                   </button>
                 </div>
-              )}
+              </div>
+            )}
+
+            {/* ── Pinned AI Summary Banner (always visible — no scrolling needed) ── */}
+            {conversationSummary && (
+              <div
+                style={{
+                  flexShrink: 0,
+                  padding: "9px 16px",
+                  background: "rgba(108, 92, 231, 0.08)",
+                  borderBottom: "1px solid rgba(108, 92, 231, 0.22)",
+                  fontSize: 12,
+                  color: "var(--text-secondary)",
+                  lineHeight: 1.5,
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
+                }}
+              >
+                <FileText size={14} style={{ color: "var(--accent-primary-light)", flexShrink: 0, marginTop: 2 }} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, color: "var(--accent-primary-light)", fontSize: 10, marginBottom: 2, textTransform: "uppercase" }}>AI Summary</div>
+                  {conversationSummary}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConversationSummary("")}
+                  style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-tertiary)", padding: 0, marginLeft: "auto", flexShrink: 0 }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* ── Messages ── */}
+            <div className="chat-messages">
               {messages.map(renderMessage)}
               {uploadingMedia && (
                 <div className="chat-msg outgoing" style={{ opacity: 0.6 }}>
