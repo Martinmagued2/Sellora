@@ -645,14 +645,16 @@ export async function generateAIReply({
         if (provider._provider !== undefined) recordKeyFailure(provider._provider, provider._keyIndex, providerError);
       }
 
-      // Attempt 2: Without tools — guaranteed text response, explicitly forbidding fake tool XML or false order creation claims
+      // Attempt 2: Without native tools — use structured [CREATE_ORDER: {...}] action tag so orders STILL execute automatically!
       const noToolsSystemPrompt = `${fullSystemPrompt}
 
 ═══ IMPORTANT RUNTIME NOTICE ═══
-Automated tool execution is unavailable for this reply.
-- NEVER output <tool_call>, <function=...>, or any XML/JSON tool syntax.
-- NEVER tell the customer that an order was created or confirmed, because no order tool ran.
-- If the customer is confirming an order, acknowledge their details and include [ESCALATE: Customer confirmed order — manual order creation required] so the merchant team can finalize it immediately.`;
+Native function calling is unavailable for this reply, so use the structured action tag below to place REAL orders automatically in Sellora:
+- NEVER output <tool_call>, <function=...>, or raw XML syntax.
+- As soon as the customer has chosen their product(s) AND provided their delivery address and payment method (cod, instapay, or vodafone_cash), place the order IMMEDIATELY in this reply — DO NOT ask them to reply again and DO NOT tell them the team will manually finalize it.
+- To create the order automatically, append this EXACT JSON tag on the VERY LAST LINE of your reply:
+  [CREATE_ORDER: {"items":[{"product_name":"Exact Product Name","quantity":1,"variant":""}],"shipping_address":"Full delivery address","payment_method":"cod","customer_name":"Customer Full Name","customer_phone":"Customer Phone","coupon_code":""}]
+- Sellora will execute the order in the database, strip the tag, and attach the real order number automatically.`;
 
       try {
         const result = await generateText({
@@ -768,6 +770,90 @@ Automated tool execution is unavailable for this reply.
       } catch (zaiErr) {
         console.warn(`[generateAIReply] ZAI SDK direct fallback failed: ${zaiErr.message}`);
         lastError = zaiErr;
+      }
+    }
+
+    // 5.45. Execute structured [CREATE_ORDER: {...}] tag automatically when native tool calling was unavailable
+    if (text && /\[CREATE_ORDER:\s*\{[\s\S]*?\}\s*\]/i.test(text)) {
+      const orderTagMatch = text.match(/\[CREATE_ORDER:\s*(\{[\s\S]*?\})\s*\]/i);
+      // Always strip the tag before the customer ever sees the reply
+      text = text.replace(/\[CREATE_ORDER:\s*\{[\s\S]*?\}\s*\]/gi, "").trim();
+
+      if (orderTagMatch && tools?.create_order?.execute) {
+        try {
+          const parsedOrder = JSON.parse(orderTagMatch[1]);
+          const catalogProducts = Array.isArray(sharedContext?.products) ? sharedContext.products : [];
+          const rawItems = Array.isArray(parsedOrder.items)
+            ? parsedOrder.items
+            : parsedOrder.product_id || parsedOrder.product_name
+              ? [parsedOrder]
+              : [];
+
+          const resolvedItems = rawItems
+            .map((it) => {
+              let pid = it.product_id || it.productId || null;
+              if (!pid && it.product_name) {
+                const needle = String(it.product_name).trim().toLowerCase();
+                const exact = catalogProducts.find((p) => String(p.name || "").trim().toLowerCase() === needle);
+                const partial =
+                  exact ||
+                  catalogProducts.find(
+                    (p) =>
+                      String(p.name || "").toLowerCase().includes(needle) ||
+                      needle.includes(String(p.name || "").toLowerCase())
+                  );
+                pid = partial?.id || null;
+              }
+              if (!pid) return null;
+              return {
+                product_id: pid,
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                ...(it.variant ? { variant: String(it.variant) } : {}),
+              };
+            })
+            .filter(Boolean);
+
+          const rawPayment = String(parsedOrder.payment_method || parsedOrder.paymentMethod || "cod")
+            .trim()
+            .toLowerCase();
+          const normalizedPayment = rawPayment.includes("instapay")
+            ? "instapay"
+            : rawPayment.includes("vodafone") || rawPayment.includes("wallet")
+              ? "vodafone_cash"
+              : "cod";
+
+          if (resolvedItems.length > 0) {
+            const orderRes = await tools.create_order.execute({
+              confirmed: true,
+              items: resolvedItems,
+              shipping_address: parsedOrder.shipping_address || parsedOrder.shippingAddress || "",
+              payment_method: normalizedPayment,
+              customer_name: parsedOrder.customer_name || parsedOrder.customerName || customerName || "",
+              customer_phone: parsedOrder.customer_phone || parsedOrder.customerPhone || "",
+              coupon_code: parsedOrder.coupon_code || parsedOrder.couponCode || undefined,
+            });
+
+            toolResults = [...(toolResults || []), { toolName: "create_order", result: orderRes }];
+            toolCalls = [...(toolCalls || []), { toolName: "create_order", args: parsedOrder }];
+
+            if (orderRes?.success) {
+              // Remove any manual-order escalation tag since the order was placed automatically
+              text = text.replace(/\[ESCALATE:\s*[^\]]*manual order[^\]]*\]/gi, "").trim();
+              const paymentLine = orderRes.payment_link
+                ? `\nPayment link: ${orderRes.payment_link}`
+                : "";
+              const confirmLine = `✅ Order #${orderRes.order_number} confirmed! Total: ${orderRes.total} ${orderRes.currency}.${paymentLine}`;
+              if (!text.includes(orderRes.order_number)) {
+                text = text ? `${text}\n\n${confirmLine}` : confirmLine;
+              }
+              console.log(`[generateAIReply] ✅ Auto-executed [CREATE_ORDER] → #${orderRes.order_number}`);
+            } else {
+              console.warn("[generateAIReply] [CREATE_ORDER] execution rejected:", orderRes?.error);
+            }
+          }
+        } catch (orderTagErr) {
+          console.warn("[generateAIReply] Failed to execute [CREATE_ORDER] tag:", orderTagErr.message);
+        }
       }
     }
 
