@@ -13,7 +13,7 @@ import StatusPipeline from "../components/StatusPipeline";
 import EmptyState from "../components/EmptyState";
 
 const statusColors = {
-  pending: "pending", confirmed: "confirmed", shipped: "active",
+  pending: "pending", confirmed: "confirmed", processing: "confirmed", shipped: "active",
   delivered: "delivered", cancelled: "cancelled", returned: "cancelled",
 };
 
@@ -247,7 +247,7 @@ export default function OrdersPage() {
 
       <div className="filter-bar">
         <div className="filter-tabs">
-          {["all", "pending", "confirmed", "shipped", "delivered", "cancelled"].map((f) => (
+          {["all", "pending", "confirmed", "processing", "shipped", "delivered", "cancelled"].map((f) => (
             <button key={f} className={`filter-tab ${filter === f ? "active" : ""}`} onClick={() => setFilter(f)}>
               {f.charAt(0).toUpperCase() + f.slice(1)}
             </button>

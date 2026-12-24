@@ -8,6 +8,7 @@ import { loadSharedBusinessContext, formatBusinessContextForPrompt } from "./con
 import { buildSecurityRefusal, inspectAiOutput, detectCustomerLanguage } from "./security";
 import { escalateToHuman } from "./reply-helpers";
 import { extractCustomerMemoriesFromMessage, upsertCustomerMemory } from "./customer-memory";
+import { detectPurchaseIntent } from "./customer-rag";
 import { recordAgentExecutionTrace, classifyAgentError } from "./observability";
 import { getZAIConfig } from "./z-ai-config";
 import { buildFullProviderChain, recordKeyFailure, recordKeySuccess, getProviderChainSummary } from "./provider-chain";
@@ -392,6 +393,7 @@ export async function generateAIReply({
       accountId,
       customerId,
       agent: activeAgent,
+      customerMessage,
     });
     const accountData = sharedContext.account || null;
 
@@ -985,31 +987,66 @@ Native function calling is unavailable for this reply, so use the structured act
 
     const latencyMs = Date.now() - startedAt;
 
-    // Persist structured customer memories extracted from this message
+    // Persist structured customer memories & purchase intent signals extracted from this message
     // Awaited with a short timeout guard so serverless runtimes (Vercel) don't kill the DB write before completion
     if (accountId && customerId && customerMessage) {
-      const extractedMemories = extractCustomerMemoriesFromMessage(customerMessage);
-      if (extractedMemories.length > 0) {
+      const extractedMemories = extractCustomerMemoriesFromMessage(
+        customerMessage,
+        sharedContext?.products || []
+      );
+      const recentCustomerTexts = (conversationHistory || [])
+        .filter((m) => m.direction === "incoming" || m.role === "user")
+        .slice(-5)
+        .map((m) => m.content || "");
+      const discussedCount =
+        extractedMemories.filter((m) => m.category === "considered_product").length +
+        (sharedContext?.memories || []).filter(
+          (m) => m.category === "considered_product" || m.category === "product_interest"
+        ).length;
+      const intentAnalysis = detectPurchaseIntent({
+        message: customerMessage,
+        recentCustomerMessages: recentCustomerTexts,
+        discussedProductsCount: discussedCount,
+      });
+
+      const ops = extractedMemories.map((m) =>
+        upsertCustomerMemory({
+          accountId,
+          customerId,
+          category: m.category,
+          memoryKey: m.memoryKey,
+          memoryValue: m.memoryValue,
+          provenance: m.provenance,
+          confidence: m.confidence,
+          source: m.source,
+        })
+      );
+
+      if (intentAnalysis.score > 0) {
+        ops.push(
+          getSupabase()
+            .from("customers")
+            .update({
+              purchase_intent_score: intentAnalysis.score,
+              purchase_intent_level: intentAnalysis.level,
+              purchase_intent_signals: intentAnalysis.signals,
+              intelligence_updated_at: new Date().toISOString(),
+            })
+            .eq("id", customerId)
+            .eq("account_id", accountId)
+            .then(() => null)
+            .catch(() => null)
+        );
+      }
+
+      if (ops.length > 0) {
         try {
           await Promise.race([
-            Promise.allSettled(
-              extractedMemories.map((m) =>
-                upsertCustomerMemory({
-                  accountId,
-                  customerId,
-                  category: m.category,
-                  memoryKey: m.memoryKey,
-                  memoryValue: m.memoryValue,
-                  provenance: m.provenance,
-                  confidence: m.confidence,
-                  source: m.source,
-                })
-              )
-            ),
+            Promise.allSettled(ops),
             new Promise((resolve) => setTimeout(resolve, 2000)),
           ]);
         } catch (memErr) {
-          console.warn("[generateAIReply] Customer memory persistence warning:", memErr?.message);
+          console.warn("[generateAIReply] Customer memory/intent persistence warning:", memErr?.message);
         }
       }
     }

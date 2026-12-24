@@ -17,6 +17,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData } from "./security";
 import { retrieveRelevantCustomerMemories, formatMemoriesForPrompt } from "./customer-memory";
+import { retrieveCustomerRagContext, rankPersonalizedProducts } from "./customer-rag";
 
 const MERCHANT_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 const merchantStaticCache = new Map();
@@ -113,6 +114,7 @@ export async function loadSharedBusinessContext({
   accountId,
   customerId = null,
   agent = "sales",
+  customerMessage = "",
 }) {
   if (!accountId) {
     throw new Error("accountId is required to load shared business context");
@@ -122,12 +124,12 @@ export async function loadSharedBusinessContext({
   const needsCatalog = agent === "sales";
   const catalogLimit = 30; // Keep prompt compact; search_products handles larger catalogs
 
-  const [staticData, productsRes, customerRes, ordersRes, memories] = await Promise.all([
+  const [staticData, productsRes, customerRes, ordersRes, ragContext] = await Promise.all([
     loadMerchantStaticData(accountId),
     needsCatalog
       ? supabase
           .from("products")
-          .select("id, name, description, price, stock, category, variants")
+          .select("id, name, description, price, stock, category, variants, image_urls, status")
           .eq("account_id", accountId)
           .eq("status", "active")
           .neq("hidden_from_ai", true)
@@ -152,8 +154,18 @@ export async function loadSharedBusinessContext({
           .limit(5)
       : Promise.resolve({ data: [] }),
     customerId
-      ? retrieveRelevantCustomerMemories({ accountId, customerId, agent, limit: agent === "sales" ? 8 : 5 })
-      : Promise.resolve([]),
+      ? retrieveCustomerRagContext({
+          accountId,
+          customerId,
+          query: customerMessage,
+          agent,
+          limit: agent === "sales" ? 10 : 6,
+        }).catch(() =>
+          retrieveRelevantCustomerMemories({ accountId, customerId, agent, limit: agent === "sales" ? 8 : 5 }).then(
+            (mems) => ({ memories: mems, historicalSnippets: [], kbChunks: [], unresolvedEscalations: [] })
+          )
+        )
+      : Promise.resolve({ memories: [], historicalSnippets: [], kbChunks: [], unresolvedEscalations: [] }),
   ]);
 
   const account = staticData.account || {};
@@ -161,6 +173,17 @@ export async function loadSharedBusinessContext({
   const products = Array.isArray(productsRes?.data) ? productsRes.data : [];
   const customer = customerRes?.data || null;
   const recentOrders = Array.isArray(ordersRes?.data) ? ordersRes.data : [];
+  const memories = Array.isArray(ragContext?.memories) ? ragContext.memories : [];
+  const personalizedRecommendations =
+    agent === "sales" && products.length > 0 && (memories.length > 0 || recentOrders.length > 0)
+      ? rankPersonalizedProducts({
+          products,
+          memories,
+          orders: recentOrders,
+          query: customerMessage,
+          limit: 4,
+        }).filter((p) => p.score > 0)
+      : [];
 
   // Payment methods configured by merchant
   const paymentMethods = ["Cash on Delivery (COD)"];
@@ -178,7 +201,11 @@ export async function loadSharedBusinessContext({
     haggle: staticData.haggle,
     customer,
     recentOrders,
-    memories: Array.isArray(memories) ? memories : [],
+    memories,
+    historicalSnippets: ragContext?.historicalSnippets || [],
+    kbChunks: ragContext?.kbChunks || [],
+    unresolvedEscalations: ragContext?.unresolvedEscalations || [],
+    personalizedRecommendations,
   };
 }
 
@@ -253,6 +280,41 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
   // 3b. Persistent Structured Customer Memories (agent-scoped, provenance-labeled)
   if (Array.isArray(ctx.memories) && ctx.memories.length > 0) {
     parts.push(formatMemoriesForPrompt(ctx.memories));
+  }
+
+  // 3c. Relevant Historical Snippets & Unresolved Escalations (Customer-Specific RAG)
+  if (Array.isArray(ctx.historicalSnippets) && ctx.historicalSnippets.length > 0) {
+    let hBlock = `\n\n═══ RELEVANT PAST CUSTOMER MESSAGES (Context Only) ═══\n`;
+    for (const s of ctx.historicalSnippets) {
+      hBlock += `• "${s.content}"\n`;
+    }
+    parts.push(hBlock);
+  }
+
+  if (Array.isArray(ctx.unresolvedEscalations) && ctx.unresolvedEscalations.length > 0) {
+    let eBlock = `\n\n═══ OPEN SUPPORT / ESCALATION CONTEXT ═══\n`;
+    for (const esc of ctx.unresolvedEscalations.slice(0, 2)) {
+      eBlock += `• [${esc.status}] ${esc.category}: ${sanitizeUntrustedData(esc.reason, 160)}\n`;
+    }
+    parts.push(eBlock);
+  }
+
+  // 3d. Personalized Real-Catalog Recommendations (Sales only — grounded in real stock & preferences)
+  if (agent === "sales" && Array.isArray(ctx.personalizedRecommendations) && ctx.personalizedRecommendations.length > 0) {
+    let rBlock = `\n\n═══ PERSONALIZED TOP MATCHES FOR THIS CUSTOMER (REAL IN-STOCK CATALOG) ═══\nUse these naturally when recommending — do NOT ask for preferences already known above:\n`;
+    for (const rec of ctx.personalizedRecommendations) {
+      rBlock += `• [ID:${rec.id}] ${sanitizeUntrustedData(rec.name, 80)} — ${rec.price} ${currency} (${rec.stock} in stock) | Why: ${rec.matchReasons.join("; ")}\n`;
+    }
+    parts.push(rBlock);
+  }
+
+  // 3e. Relevant Store Knowledge Base Chunks (RAG)
+  if (Array.isArray(ctx.kbChunks) && ctx.kbChunks.length > 0) {
+    let kBlock = `\n\n═══ RELEVANT STORE KNOWLEDGE BASE ═══\n`;
+    for (const k of ctx.kbChunks) {
+      kBlock += `• ${k.title}: ${k.content}\n`;
+    }
+    parts.push(kBlock);
   }
 
   // 4. Store Policies

@@ -22,6 +22,7 @@ import ImageUploader from "../components/ImageUploader";
 import EmptyState from "../components/EmptyState";
 import ConversationSearch from "../components/ConversationSearch";
 import ConversationControls from "../components/ConversationControls";
+import CustomerIntelligencePanel from "../components/CustomerIntelligencePanel";
 import CommentsPanel from "./components/CommentsPanel";
 
 // ─── Intent badge config ───
@@ -3141,6 +3142,13 @@ export default function ConversationsPage() {
               <div style={{ fontSize: 10, color: "var(--text-tertiary)" }}>EGP Spent</div>
             </div>
           </div>
+
+          {/* Advanced Customer Intelligence & RAG Panel */}
+          <CustomerIntelligencePanel
+            customerId={customerInfo?.id || activeConv?.customer?.id}
+            onUseDraftReply={(draftText) => setNewMsg(draftText)}
+            onSendProduct={handleSendProduct}
+          />
 
           {/* Customer details */}
           <div style={{ padding: "var(--space-md)", flex: 1, overflowY: "auto" }}>

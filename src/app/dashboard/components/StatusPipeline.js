@@ -1,76 +1,90 @@
 "use client";
 
-import { Check, X, Loader2 } from "lucide-react";
+import { Check, X, Loader2, RotateCcw } from "lucide-react";
 
 /**
- * StatusPipeline — visual order status pipeline.
- * Shows Pending → Confirmed → Shipped → Delivered as connected dots.
- * Click any stage to advance. Cancelled shows a red X.
+ * StatusPipeline — visual order status progression pipeline.
+ * Shows Pending → Confirmed → Processing → Shipped → Delivered as connected stages.
+ * Click any stage to advance or revert. Cancelled / Returned show distinct badges.
  *
- * Props:
- *   status: current status string
- *   onAdvance: (newStatus) => void
- *   size: 'sm' | 'md' | 'lg'
+ * Uses theme-aware CSS classes (.status-pipeline-*) so Dark Mode and Bright Mode
+ * both maintain crisp contrast for active, completed, upcoming, and cancelled states.
  */
 const STAGES = [
-  { key: "pending", label: "Pending", icon: "⏳", color: "#F8A532" },
-  { key: "confirmed", label: "Confirmed", icon: "✓", color: "#5865F2" },
-  { key: "shipped", label: "Shipped", icon: "📦", color: "#00D2FF" },
-  { key: "delivered", label: "Delivered", icon: "🎉", color: "#3BA55C" },
+  { key: "pending", label: "Pending", colorVar: "var(--order-stage-pending, #F8A532)" },
+  { key: "confirmed", label: "Confirmed", colorVar: "var(--order-stage-confirmed, #5865F2)" },
+  { key: "processing", label: "Processing", colorVar: "var(--order-stage-processing, #8B5CF6)" },
+  { key: "shipped", label: "Shipped", colorVar: "var(--order-stage-shipped, #00B8D9)" },
+  { key: "delivered", label: "Delivered", colorVar: "var(--order-stage-delivered, #3BA55C)" },
 ];
 
 export default function StatusPipeline({ status, onAdvance, size = "sm", loading }) {
-  // Cancelled — show special state
-  if (status === "cancelled") {
+  const normalizedStatus = String(status || "pending").toLowerCase();
+
+  if (normalizedStatus === "cancelled") {
     return (
-      <div style={{
-        display: "inline-flex", alignItems: "center", gap: 6,
-        padding: size === "sm" ? "4px 12px" : "6px 16px",
-        borderRadius: 20, fontSize: size === "sm" ? 11 : 13, fontWeight: 700,
-        background: "rgba(237,66,69,0.15)", color: "#ED4245",
-        border: "1px solid rgba(237,66,69,0.3)",
-      }}>
-        <X size={size === "sm" ? 12 : 14} /> Cancelled
-      </div>
+      <span
+        className={`status-pipeline-badge is-cancelled size-${size}`}
+        role="status"
+        aria-label="Order status: Cancelled"
+      >
+        <X size={size === "sm" ? 12 : 14} strokeWidth={2.5} />
+        <span>Cancelled</span>
+      </span>
     );
   }
 
-  // Returned — show special state
-  if (status === "returned") {
+  if (normalizedStatus === "returned") {
     return (
-      <div style={{
-        display: "inline-flex", alignItems: "center", gap: 6,
-        padding: size === "sm" ? "4px 12px" : "6px 16px",
-        borderRadius: 20, fontSize: size === "sm" ? 11 : 13, fontWeight: 700,
-        background: "rgba(248,165,50,0.15)", color: "#F8A532",
-        border: "1px solid rgba(248,165,50,0.3)",
-      }}>
-        ↩️ Returned
-      </div>
+      <span
+        className={`status-pipeline-badge is-returned size-${size}`}
+        role="status"
+        aria-label="Order status: Returned"
+      >
+        <RotateCcw size={size === "sm" ? 11 : 13} strokeWidth={2.3} />
+        <span>Returned</span>
+      </span>
     );
   }
 
-  const currentIdx = STAGES.findIndex(s => s.key === status);
-  const dotSize = size === "sm" ? 20 : size === "md" ? 28 : 36;
-  const lineWidth = size === "sm" ? 16 : 24;
+  const currentIdx = Math.max(
+    0,
+    STAGES.findIndex((s) => s.key === normalizedStatus)
+  );
+  const dotSize = size === "sm" ? 20 : size === "md" ? 26 : 34;
+  const lineWidth = size === "sm" ? 14 : size === "md" ? 20 : 28;
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 0 }}>
+    <div
+      className={`status-pipeline size-${size}`}
+      role="group"
+      aria-label={`Order status: ${STAGES[currentIdx]?.label || normalizedStatus}`}
+    >
       {STAGES.map((stage, idx) => {
         const isCompleted = idx < currentIdx;
         const isCurrent = idx === currentIdx;
+        const state = isCompleted ? "completed" : isCurrent ? "current" : "upcoming";
         const canSelect = Boolean(onAdvance && idx !== currentIdx && !loading);
 
         return (
-          <div key={stage.key} style={{ display: "flex", alignItems: "center" }}>
-            {/* Dot */}
+          <div key={stage.key} className="status-pipeline-step">
             <button
               type="button"
+              className={`status-pipeline-dot is-${state}${canSelect ? " is-interactive" : ""}`}
+              data-stage={stage.key}
+              data-state={state}
               onClick={(e) => {
                 e.stopPropagation();
                 if (canSelect) onAdvance(stage.key);
               }}
               disabled={!canSelect}
+              aria-label={
+                canSelect
+                  ? idx < currentIdx
+                    ? `Revert order to ${stage.label}`
+                    : `Move order to ${stage.label}`
+                  : `${stage.label} (current)`
+              }
               title={
                 canSelect
                   ? idx < currentIdx
@@ -79,60 +93,47 @@ export default function StatusPipeline({ status, onAdvance, size = "sm", loading
                   : stage.label
               }
               style={{
-                width: dotSize, height: dotSize,
-                borderRadius: "50%",
-                border: "2px solid",
-                borderColor: isCompleted || isCurrent ? stage.color : "rgba(255,255,255,0.15)",
-                background: isCompleted ? stage.color : isCurrent ? stage.color + "20" : "transparent",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                cursor: canSelect ? "pointer" : "default",
-                transition: "all 0.2s ease",
-                flexShrink: 0,
-                padding: 0,
-              }}
-              onMouseEnter={(e) => {
-                if (canSelect) {
-                  e.currentTarget.style.transform = "scale(1.15)";
-                  e.currentTarget.style.background = stage.color;
-                  e.currentTarget.style.borderColor = stage.color;
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (canSelect) {
-                  e.currentTarget.style.transform = "scale(1)";
-                  e.currentTarget.style.background = isCompleted ? stage.color : "transparent";
-                  e.currentTarget.style.borderColor = isCompleted ? stage.color : "rgba(255,255,255,0.15)";
-                }
+                width: dotSize,
+                height: dotSize,
+                "--stage-color": stage.colorVar,
               }}
             >
               {loading && isCurrent ? (
-                <Loader2 size={dotSize * 0.5} color={stage.color} style={{ animation: "spin 0.8s linear infinite" }} />
+                <Loader2
+                  size={Math.round(dotSize * 0.55)}
+                  style={{ color: stage.colorVar, animation: "spin 0.8s linear infinite" }}
+                />
               ) : isCompleted ? (
-                <Check size={dotSize * 0.55} color="#fff" strokeWidth={3} />
+                <Check size={Math.round(dotSize * 0.55)} color="#FFFFFF" strokeWidth={3} />
               ) : isCurrent ? (
-                <div style={{ width: dotSize * 0.35, height: dotSize * 0.35, borderRadius: "50%", background: stage.color }} />
+                <span
+                  className="status-pipeline-core"
+                  style={{
+                    width: Math.round(dotSize * 0.38),
+                    height: Math.round(dotSize * 0.38),
+                    background: stage.colorVar,
+                  }}
+                />
               ) : null}
             </button>
 
-            {/* Label (only for lg or current) */}
             {(size === "lg" || isCurrent) && (
-              <span style={{
-                marginLeft: 4, marginRight: 4,
-                fontSize: size === "lg" ? 12 : 10, fontWeight: 600,
-                color: isCurrent ? stage.color : "var(--text-tertiary)",
-                whiteSpace: "nowrap",
-              }}>
+              <span
+                className={`status-pipeline-label is-${state}`}
+                style={isCurrent ? { color: stage.colorVar } : undefined}
+              >
                 {stage.label}
               </span>
             )}
 
-            {/* Connector line */}
             {idx < STAGES.length - 1 && (
-              <div style={{
-                width: lineWidth, height: 2,
-                background: idx < currentIdx ? STAGES[idx + 1].color : "rgba(255,255,255,0.1)",
-                transition: "background 0.3s ease",
-              }} />
+              <div
+                className={`status-pipeline-line ${idx < currentIdx ? "is-completed" : "is-upcoming"}`}
+                style={{
+                  width: lineWidth,
+                  "--stage-next-color": STAGES[idx + 1].colorVar,
+                }}
+              />
             )}
           </div>
         );

@@ -32,8 +32,14 @@ export const MEMORY_CATEGORIES = [
   "preference_style",
   "preference_budget",
   "preference_language",
+  "preference_brand",
+  "price_sensitivity",
+  "communication_preference",
   "purchase_pattern",
   "product_interest",
+  "considered_product",
+  "repeated_question",
+  "buying_intent",
   "unresolved_issue",
   "complaint_history",
   "conversation_fact",
@@ -47,19 +53,46 @@ const AGENT_MEMORY_CATEGORIES = {
     "preference_style",
     "preference_budget",
     "preference_language",
+    "preference_brand",
+    "price_sensitivity",
     "purchase_pattern",
     "product_interest",
+    "considered_product",
+    "buying_intent",
   ],
   support: [
     "unresolved_issue",
     "complaint_history",
     "preference_language",
+    "communication_preference",
+    "repeated_question",
     "conversation_fact",
   ],
   order_tracking: [
     "preference_language",
     "unresolved_issue",
+    "purchase_pattern",
   ],
+};
+
+export const CATEGORY_TO_MEMORY_TYPE = {
+  preference_category: "long_term",
+  preference_color: "long_term",
+  preference_size: "long_term",
+  preference_style: "long_term",
+  preference_budget: "long_term",
+  preference_language: "long_term",
+  preference_brand: "long_term",
+  communication_preference: "long_term",
+  purchase_pattern: "transactional",
+  unresolved_issue: "interaction",
+  complaint_history: "interaction",
+  repeated_question: "interaction",
+  conversation_fact: "short_term",
+  product_interest: "behavioral",
+  considered_product: "behavioral",
+  price_sensitivity: "behavioral",
+  buying_intent: "behavioral",
 };
 
 const PROVENANCE_RANK = {
@@ -87,7 +120,7 @@ export function containsSensitiveMemoryData(value) {
  * Deterministic extractor for explicit customer preferences & corrections (0 LLM calls).
  * Handles English, Arabic (Egyptian + MSA), and French.
  */
-export function extractCustomerMemoriesFromMessage(message = "") {
+export function extractCustomerMemoriesFromMessage(message = "", catalogProducts = []) {
   const text = String(message || "").trim();
   if (!text || containsSensitiveMemoryData(text)) return [];
 
@@ -172,7 +205,56 @@ export function extractCustomerMemoriesFromMessage(message = "") {
     });
   }
 
-  // 4. Language preference (observed from message)
+  // 4. Price sensitivity & style preferences (inferred/explicit)
+  if (
+    /\b(affordable|cheap|cheaper|budget[-\s]?friendly|inexpensive|lowest\s+price|best\s+deal)\b|(رخيص|سعر\s+مناسب|ارخص|أرخص|على\s+قد\s+الايد)/i.test(
+      text
+    )
+  ) {
+    extracted.push({
+      category: "price_sensitivity",
+      memoryKey: "price_sensitivity",
+      memoryValue: "Prefers affordable / budget-friendly options",
+      provenance: "inferred",
+      confidence: 0.78,
+      source: "customer_message",
+    });
+  }
+
+  const styleMatch = text.match(
+    /\b(casual|formal|sporty|running|minimalist|classic|streetwear|elegant|vintage|leather|cotton|silk)\b/i
+  );
+  if (styleMatch && styleMatch[1]) {
+    extracted.push({
+      category: "preference_style",
+      memoryKey: "preferred_style",
+      memoryValue: styleMatch[1].toLowerCase(),
+      provenance: "inferred",
+      confidence: 0.75,
+      source: "customer_message",
+    });
+  }
+
+  // 5. Discussed / considered products from the store's real catalog
+  if (Array.isArray(catalogProducts) && catalogProducts.length > 0) {
+    const lowerText = text.toLowerCase();
+    for (const prod of catalogProducts.slice(0, 40)) {
+      const pName = String(prod?.name || "").trim();
+      if (pName.length >= 4 && lowerText.includes(pName.toLowerCase())) {
+        extracted.push({
+          category: "considered_product",
+          memoryKey: `product_${pName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`,
+          memoryValue: pName,
+          provenance: "observed",
+          confidence: 0.88,
+          source: "customer_message",
+        });
+        break;
+      }
+    }
+  }
+
+  // 6. Language preference (observed from message)
   if (text.length >= 6) {
     const lang = detectCustomerLanguage(text);
     extracted.push({
