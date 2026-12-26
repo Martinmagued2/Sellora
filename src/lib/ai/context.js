@@ -206,6 +206,12 @@ export async function loadSharedBusinessContext({
     kbChunks: ragContext?.kbChunks || [],
     unresolvedEscalations: ragContext?.unresolvedEscalations || [],
     personalizedRecommendations,
+    retrievalStats: ragContext?.retrievalStats || {
+      memoryCount: memories.length,
+      usedVectorSearch: false,
+      historicalCount: 0,
+      kbCount: 0,
+    },
   };
 }
 

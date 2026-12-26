@@ -310,6 +310,19 @@ export default function AiOperationsPage() {
                     <div>Agent Handoffs: <strong>{analytics.system.handoffFrequency}</strong></div>
                   </div>
                 </div>
+
+                {analytics.rag && (
+                  <div style={cardStyle}>
+                    <h3 style={{ fontSize: "15px", fontWeight: 700, marginBottom: "12px" }}>RAG &amp; Personalization Quality</h3>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "13px", color: "var(--text-secondary)" }}>
+                      <div>Avg Retrieval Latency: <strong>{analytics.rag.avgRetrievalLatencyMs} ms</strong></div>
+                      <div>Avg Memories / Reply: <strong>{analytics.rag.avgMemoriesPerReply}</strong></div>
+                      <div>Vector Search Hit Rate: <strong>{analytics.rag.vectorSearchHitRatePct}%</strong></div>
+                      <div>Personalization Rate: <strong>{analytics.rag.personalizationRatePct}%</strong></div>
+                      <div>Guardrail Blocks: <strong>{analytics.rag.hallucinationGuardCount}</strong></div>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           ) : null}

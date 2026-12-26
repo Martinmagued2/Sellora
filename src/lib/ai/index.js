@@ -389,12 +389,14 @@ export async function generateAIReply({
         : "sales";
 
     // Load unified, tenant-isolated, sanitized shared business context (parallel + 60s static cache)
+    const retrievalStartedAt = Date.now();
     const sharedContext = await loadSharedBusinessContext({
       accountId,
       customerId,
       agent: activeAgent,
       customerMessage,
     });
+    const retrievalLatencyMs = Date.now() - retrievalStartedAt;
     const accountData = sharedContext.account || null;
 
     let effectivePersonality = personality;
@@ -1092,6 +1094,14 @@ Native function calling is unavailable for this reply, so use the structured act
             errorCategory: traceErr?.category || (outputIssues.length > 0 ? "security_block" : null),
             errorSeverity: traceErr?.severity || (outputIssues.length > 0 ? "warning" : null),
             errorMessage: traceErr ? lastError.message : null,
+            retrievalLatencyMs,
+            memoriesRetrievedCount: sharedContext.retrievalStats?.memoryCount ?? sharedContext.memories?.length ?? 0,
+            usedVectorSearch: Boolean(sharedContext.retrievalStats?.usedVectorSearch),
+            hallucinationGuardTriggered: outputIssues.length > 0,
+            personalizationUsed: Boolean(
+              (sharedContext.memories?.length || 0) > 0 ||
+                (sharedContext.personalizedRecommendations?.length || 0) > 0
+            ),
             timeline: [
               { step: "message_received", at: new Date(startedAt).toISOString() },
               { step: "routed", agent: activeAgent, intent, source: routingResult?.routingSource || "deterministic" },

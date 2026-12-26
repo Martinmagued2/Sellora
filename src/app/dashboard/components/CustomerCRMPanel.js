@@ -8,6 +8,7 @@ import {
   TrendingUp, Calendar, MessageCircle, ShoppingBag, Award, Zap
 } from "lucide-react";
 import { useToast } from "../components/ToastProvider";
+import CustomerIntelligencePanel from "./CustomerIntelligencePanel";
 
 export default function CustomerCRMPanel({ customer, onClose }) {
   const toast = useToast();
@@ -361,6 +362,11 @@ export default function CustomerCRMPanel({ customer, onClose }) {
             {/* OVERVIEW */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* AI Customer Intelligence & RAG */}
+                <div style={{ margin: '0 -16px' }}>
+                  <CustomerIntelligencePanel customerId={customer.id} />
+                </div>
+
                 {/* Profile */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>

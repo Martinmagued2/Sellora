@@ -13,6 +13,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData, detectCustomerLanguage } from "./security";
+import { generateEmbedding } from "./rag";
 
 let _supabase = null;
 function getSupabase() {
@@ -289,6 +290,8 @@ export async function upsertCustomerMemory({
   confidence = 0.8,
   source = "customer_message",
   expiresAt = null,
+  sourceMessageId = null,
+  metadata = null,
 }) {
   if (!accountId || !customerId) {
     return { success: false, error: "accountId and customerId are required" };
@@ -377,25 +380,57 @@ export async function upsertCustomerMemory({
       .eq("account_id", accountId);
   }
 
-  const { data: created, error: insErr } = await supabase
-    .from("customer_memories")
-    .insert({
-      account_id: accountId,
-      customer_id: customerId,
-      category,
-      memory_key: safeKey,
-      memory_value: safeValue,
-      provenance,
-      confidence: clampedConfidence,
-      source,
-      status: "active",
-      expires_at: expiresAt,
-      updated_at: nowIso,
-    })
-    .select("*")
-    .single();
+  const memoryType = CATEGORY_TO_MEMORY_TYPE[category] || "long_term";
+  const baseInsert = {
+    account_id: accountId,
+    customer_id: customerId,
+    category,
+    memory_key: safeKey,
+    memory_value: safeValue,
+    provenance,
+    confidence: clampedConfidence,
+    source,
+    status: "active",
+    expires_at: expiresAt,
+    updated_at: nowIso,
+  };
+
+  // Attempt rich insert (with migration 085 columns); gracefully fall back if 085 not yet applied
+  let created = null;
+  let insErr = null;
+  const richInsert = {
+    ...baseInsert,
+    memory_type: memoryType,
+    ...(sourceMessageId ? { source_message_id: sourceMessageId } : {}),
+    ...(metadata && typeof metadata === "object" ? { metadata } : {}),
+  };
+
+  const richRes = await supabase.from("customer_memories").insert(richInsert).select("*").single();
+  if (richRes.error && /column .* does not exist|schema cache/i.test(richRes.error.message || "")) {
+    const legacyRes = await supabase.from("customer_memories").insert(baseInsert).select("*").single();
+    created = legacyRes.data;
+    insErr = legacyRes.error;
+  } else {
+    created = richRes.data;
+    insErr = richRes.error;
+  }
 
   if (insErr) return { success: false, error: insErr.message };
+
+  // Best-effort semantic embedding write (non-blocking; only when an embedding API key is configured)
+  if (created?.id && (process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY)) {
+    generateEmbedding(`${category} ${safeKey}: ${safeValue}`)
+      .then((vec) => {
+        if (!vec) return;
+        return supabase
+          .from("customer_memories")
+          .update({ embedding: vec })
+          .eq("id", created.id)
+          .eq("account_id", accountId);
+      })
+      .catch(() => {});
+  }
+
   return {
     success: true,
     action: existing ? "superseded_and_created" : "created",
@@ -453,6 +488,53 @@ export async function deleteCustomerMemory({ accountId, memoryId }) {
 
   if (error) return { success: false, error: error.message };
   return { success: true };
+}
+
+/**
+ * Purge all customer intelligence & memories for a specific customer (GDPR / data-deletion request).
+ * Strictly tenant- and customer-scoped.
+ */
+export async function purgeCustomerIntelligence({ accountId, customerId }) {
+  if (!accountId || !customerId) {
+    return { success: false, error: "accountId and customerId are required", purged: 0 };
+  }
+
+  const supabase = getSupabase();
+  const nowIso = new Date().toISOString();
+
+  const { data: deletedRows, error: memErr } = await supabase
+    .from("customer_memories")
+    .update({ status: "deleted", updated_at: nowIso })
+    .eq("account_id", accountId)
+    .eq("customer_id", customerId)
+    .eq("status", "active")
+    .select("id");
+
+  if (memErr) {
+    return { success: false, error: memErr.message, purged: 0 };
+  }
+
+  // Reset customer-level AI intent & summary fields (graceful if migration 085 not yet applied)
+  try {
+    await supabase
+      .from("customers")
+      .update({
+        purchase_intent_score: 0,
+        purchase_intent_level: "none",
+        purchase_intent_signals: [],
+        ai_profile_summary: null,
+        intelligence_updated_at: nowIso,
+      })
+      .eq("id", customerId)
+      .eq("account_id", accountId);
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return {
+    success: true,
+    purged: deletedRows?.length || 0,
+  };
 }
 
 /**

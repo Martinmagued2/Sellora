@@ -56,6 +56,11 @@ export function computeAgentAnalytics(traces = [], toolLogs = []) {
   let estimatedCostUsd = 0;
   let providerErrors = 0;
   const latencies = [];
+  const retrievalLatencies = [];
+  let totalMemoriesRetrieved = 0;
+  let vectorSearchCount = 0;
+  let hallucinationGuardCount = 0;
+  let personalizationUsedCount = 0;
 
   const routingDistribution = {};
   const channelMap = {};
@@ -73,6 +78,11 @@ export function computeAgentAnalytics(traces = [], toolLogs = []) {
     if (t.error_category === "llm_failure" || t.error_category === "timeout") providerErrors++;
 
     if (Number(t.latency_ms) > 0) latencies.push(Number(t.latency_ms));
+    if (Number(t.retrieval_latency_ms) > 0) retrievalLatencies.push(Number(t.retrieval_latency_ms));
+    totalMemoriesRetrieved += Number(t.memories_retrieved_count) || 0;
+    if (t.used_vector_search) vectorSearchCount++;
+    if (t.hallucination_guard_triggered) hallucinationGuardCount++;
+    if (t.personalization_used) personalizationUsedCount++;
     totalTokens += Number(t.total_tokens) || 0;
     estimatedCostUsd += Number(t.estimated_cost_usd) || 0;
 
@@ -199,6 +209,19 @@ export function computeAgentAnalytics(traces = [], toolLogs = []) {
       p95LatencyMs,
       totalTokens,
       estimatedCostUsd: Number(estimatedCostUsd.toFixed(6)),
+    },
+    rag: {
+      avgRetrievalLatencyMs:
+        retrievalLatencies.length > 0
+          ? Math.round(retrievalLatencies.reduce((a, b) => a + b, 0) / retrievalLatencies.length)
+          : 0,
+      avgMemoriesPerReply:
+        safeTraces.length > 0 ? Number((totalMemoriesRetrieved / safeTraces.length).toFixed(2)) : 0,
+      vectorSearchHitRatePct:
+        safeTraces.length > 0 ? Number(((vectorSearchCount / safeTraces.length) * 100).toFixed(1)) : 0,
+      personalizationRatePct:
+        safeTraces.length > 0 ? Number(((personalizationUsedCount / safeTraces.length) * 100).toFixed(1)) : 0,
+      hallucinationGuardCount,
     },
     agents: {
       sales: {

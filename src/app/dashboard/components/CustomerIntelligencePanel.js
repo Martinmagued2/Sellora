@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Sparkles, TrendingUp, AlertTriangle, Package, Send, Lightbulb, RefreshCw } from "lucide-react";
+import { Sparkles, TrendingUp, AlertTriangle, Package, Send, Lightbulb, RefreshCw, X, Trash2 } from "lucide-react";
 
 const INTENT_META = {
   ready_to_buy: { label: "Ready to Buy", color: "#22C55E", bg: "rgba(34, 197, 94, 0.14)" },
@@ -39,6 +39,7 @@ export default function CustomerIntelligencePanel({
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [mutatingMemory, setMutatingMemory] = useState(false);
 
   const loadIntelligence = async (id) => {
     if (!id) return;
@@ -53,6 +54,45 @@ export default function CustomerIntelligencePanel({
       // Non-blocking
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId) => {
+    if (!memoryId || mutatingMemory) return;
+    setMutatingMemory(true);
+    try {
+      const res = await fetch(`/api/ai/operations/memories?id=${encodeURIComponent(memoryId)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        await loadIntelligence(customerId);
+      }
+    } catch {
+      // Non-blocking
+    } finally {
+      setMutatingMemory(false);
+    }
+  };
+
+  const handlePurgeAll = async () => {
+    if (!customerId || mutatingMemory) return;
+    if (typeof window !== "undefined" && !window.confirm("Delete all stored AI memories and intent signals for this customer?")) {
+      return;
+    }
+    setMutatingMemory(true);
+    try {
+      const res = await fetch("/api/ai/operations/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "purge_customer", customerId }),
+      });
+      if (res.ok) {
+        await loadIntelligence(customerId);
+      }
+    } catch {
+      // Non-blocking
+    } finally {
+      setMutatingMemory(false);
     }
   };
 
@@ -80,22 +120,42 @@ export default function CustomerIntelligencePanel({
           <Sparkles size={12} />
           <span>Customer Intelligence</span>
         </div>
-        <button
-          type="button"
-          onClick={() => loadIntelligence(customerId)}
-          disabled={loading}
-          title="Refresh customer intelligence"
-          style={{
-            background: "transparent",
-            border: "none",
-            color: "var(--text-tertiary)",
-            cursor: "pointer",
-            padding: 2,
-            display: "inline-flex",
-          }}
-        >
-          <RefreshCw size={12} className={loading ? "spin" : ""} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          {data?.preferences?.length > 0 && (
+            <button
+              type="button"
+              onClick={handlePurgeAll}
+              disabled={mutatingMemory}
+              title="Purge all AI memories for this customer (Privacy / GDPR)"
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--text-tertiary)",
+                cursor: "pointer",
+                padding: 2,
+                display: "inline-flex",
+              }}
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => loadIntelligence(customerId)}
+            disabled={loading}
+            title="Refresh customer intelligence"
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "var(--text-tertiary)",
+              cursor: "pointer",
+              padding: 2,
+              display: "inline-flex",
+            }}
+          >
+            <RefreshCw size={12} className={loading ? "spin" : ""} />
+          </button>
+        </div>
       </div>
 
       {loading && !data ? (
@@ -197,6 +257,24 @@ export default function CustomerIntelligencePanel({
                         {formatCategory(pref.category)}:
                       </strong>{" "}
                       {pref.memory_value}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMemory(pref.id)}
+                        disabled={mutatingMemory}
+                        title="Remove this memory"
+                        aria-label={`Remove ${pref.memory_value}`}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "var(--text-tertiary)",
+                          cursor: "pointer",
+                          padding: 0,
+                          marginLeft: 2,
+                          display: "inline-flex",
+                        }}
+                      >
+                        <X size={10} />
+                      </button>
                     </span>
                   );
                 })}

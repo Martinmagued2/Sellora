@@ -6,6 +6,7 @@ import {
   upsertCustomerMemory,
   deleteCustomerMemory,
   purgeExpiredMemories,
+  purgeCustomerIntelligence,
   MEMORY_CATEGORIES,
 } from "@/lib/ai/customer-memory";
 
@@ -68,12 +69,21 @@ export async function POST(request) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const { effectiveAccountId, role } = await resolveEffectiveAccount(user);
     const accountId = effectiveAccountId || user.id;
     const body = await request.json();
 
     if (body.action === "purge_expired") {
       const res = await purgeExpiredMemories(accountId);
+      return NextResponse.json(res);
+    }
+
+    if (body.action === "purge_customer") {
+      if (role === "agent") {
+        return NextResponse.json({ error: "Only owners and admins can purge customer intelligence" }, { status: 403 });
+      }
+      const res = await purgeCustomerIntelligence({ accountId, customerId: body.customerId });
+      if (!res.success) return NextResponse.json({ error: res.error }, { status: 400 });
       return NextResponse.json(res);
     }
 

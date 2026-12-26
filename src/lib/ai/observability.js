@@ -145,6 +145,11 @@ export async function recordAgentExecutionTrace({
   errorSeverity = null,
   errorMessage = null,
   timeline = [],
+  retrievalLatencyMs = 0,
+  memoriesRetrievedCount = 0,
+  usedVectorSearch = false,
+  hallucinationGuardTriggered = false,
+  personalizationUsed = false,
 }) {
   if (!accountId) return { success: false, error: "accountId required" };
 
@@ -181,42 +186,63 @@ export async function recordAgentExecutionTrace({
 
     const toolFailuresCount = safeToolLogs.filter((t) => t.status !== "success").length;
 
-    const { data: trace, error } = await supabase
+    const baseTracePayload = {
+      account_id: accountId,
+      conversation_id: conversationId,
+      customer_id: customerId,
+      idempotency_key: idempotencyKey,
+      channel,
+      agent_name: agentName,
+      router_intent: routerIntent,
+      routing_source: routingSource,
+      handoff_from: handoffFrom,
+      handoff_to: handoffTo,
+      provider,
+      model,
+      latency_ms: Math.max(0, Math.round(Number(latencyMs) || 0)),
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: totalTokens,
+      estimated_cost_usd: estimatedCostUsd,
+      tool_calls_count: safeToolLogs.length,
+      tool_failures_count: toolFailuresCount,
+      escalated: Boolean(escalated),
+      escalation_reason: escalationReason ? redactSensitiveMetadata(escalationReason) : null,
+      order_created: Boolean(orderCreated),
+      order_id: orderId,
+      order_revenue: Number(orderRevenue) || 0,
+      coupon_used: Boolean(couponUsed),
+      resolution_status: resolutionStatus,
+      error_category: errorCategory,
+      error_severity: errorSeverity,
+      error_message: errorMessage ? redactSensitiveMetadata(errorMessage) : null,
+      timeline: redactSensitiveMetadata(timeline),
+    };
+
+    const richTracePayload = {
+      ...baseTracePayload,
+      retrieval_latency_ms: Math.max(0, Math.round(Number(retrievalLatencyMs) || 0)),
+      memories_retrieved_count: Math.max(0, Math.round(Number(memoriesRetrievedCount) || 0)),
+      used_vector_search: Boolean(usedVectorSearch),
+      hallucination_guard_triggered: Boolean(hallucinationGuardTriggered),
+      personalization_used: Boolean(personalizationUsed),
+    };
+
+    let { data: trace, error } = await supabase
       .from("agent_execution_traces")
-      .insert({
-        account_id: accountId,
-        conversation_id: conversationId,
-        customer_id: customerId,
-        idempotency_key: idempotencyKey,
-        channel,
-        agent_name: agentName,
-        router_intent: routerIntent,
-        routing_source: routingSource,
-        handoff_from: handoffFrom,
-        handoff_to: handoffTo,
-        provider,
-        model,
-        latency_ms: Math.max(0, Math.round(Number(latencyMs) || 0)),
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens,
-        total_tokens: totalTokens,
-        estimated_cost_usd: estimatedCostUsd,
-        tool_calls_count: safeToolLogs.length,
-        tool_failures_count: toolFailuresCount,
-        escalated: Boolean(escalated),
-        escalation_reason: escalationReason ? redactSensitiveMetadata(escalationReason) : null,
-        order_created: Boolean(orderCreated),
-        order_id: orderId,
-        order_revenue: Number(orderRevenue) || 0,
-        coupon_used: Boolean(couponUsed),
-        resolution_status: resolutionStatus,
-        error_category: errorCategory,
-        error_severity: errorSeverity,
-        error_message: errorMessage ? redactSensitiveMetadata(errorMessage) : null,
-        timeline: redactSensitiveMetadata(timeline),
-      })
+      .insert(richTracePayload)
       .select("id")
       .single();
+
+    if (error && /column .* does not exist|schema cache/i.test(error.message || "")) {
+      const retry = await supabase
+        .from("agent_execution_traces")
+        .insert(baseTracePayload)
+        .select("id")
+        .single();
+      trace = retry.data;
+      error = retry.error;
+    }
 
     if (error || !trace) {
       return { success: false, error: error?.message || "Failed to insert trace" };

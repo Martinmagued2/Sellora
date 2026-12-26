@@ -2282,7 +2282,7 @@ Write ONLY the translation, no preamble. Preserve the tone, intent, and any name
           return {
             success: true,
             message: `✅ Payment link generated for order ${order.order_number} (${order.total} ${order.currency}).`,
-            payment_link: checkoutData.payment_link,
+            payment_link: paymentLink,
             order_number: order.order_number,
             customer_name: order.customer?.name,
             suggested_message: finalMessage,
@@ -2291,6 +2291,177 @@ Write ONLY the translation, no preamble. Preserve the tone, intent, and any name
         } catch (e) {
           return { success: false, error: "Failed to generate payment link: " + e.message };
         }
+      },
+    }),
+
+    // ─── BUSINESS BRAIN & CUSTOMER INTELLIGENCE TOOLS ───
+
+    get_frequently_requested_products: tool({
+      description:
+        "Analyze real customer memories and recent product inquiries to find which products customers ask for most (including out-of-stock demand). Use when the merchant asks 'which products are customers asking for most?' or 'what should I promote/restock?'",
+      inputSchema: z.object({
+        days: z.coerce.number().int().min(1).max(180).optional().describe("Lookback window in days (default 30)"),
+      }),
+      execute: async ({ days = 30 }) => {
+        const sinceIso = new Date(Date.now() - days * 86400000).toISOString();
+        const [memRes, prodRes] = await Promise.all([
+          supabase
+            .from("customer_memories")
+            .select("memory_value, category, customer_id, updated_at")
+            .eq("account_id", accountId)
+            .eq("status", "active")
+            .in("category", ["considered_product", "product_interest"])
+            .gte("updated_at", sinceIso)
+            .limit(300),
+          supabase
+            .from("products")
+            .select("id, name, price, stock, category")
+            .eq("account_id", accountId)
+            .eq("status", "active")
+            .limit(100),
+        ]);
+
+        const counts = new Map();
+        for (const m of memRes?.data || []) {
+          const name = String(m.memory_value || "").trim();
+          if (!name) continue;
+          const key = name.toLowerCase();
+          const entry = counts.get(key) || { name, mentions: 0, customers: new Set() };
+          entry.mentions += 1;
+          if (m.customer_id) entry.customers.add(m.customer_id);
+          counts.set(key, entry);
+        }
+
+        const catalog = prodRes?.data || [];
+        const ranked = Array.from(counts.values())
+          .map((item) => {
+            const matched = catalog.find(
+              (p) => String(p.name || "").toLowerCase() === item.name.toLowerCase()
+            );
+            return {
+              product_name: item.name,
+              mentions: item.mentions,
+              unique_customers: item.customers.size,
+              in_catalog: Boolean(matched),
+              stock: matched ? matched.stock : null,
+              price: matched ? matched.price : null,
+            };
+          })
+          .sort((a, b) => b.unique_customers - a.unique_customers || b.mentions - a.mentions)
+          .slice(0, 10);
+
+        return {
+          success: true,
+          metric_type: "measured",
+          days,
+          frequently_requested_products: ranked,
+          _action: { type: "navigate", path: "/dashboard/products", label: "Manage Products" },
+        };
+      },
+    }),
+
+    get_abandonment_and_objection_insights: tool({
+      description:
+        "Analyze real abandoned carts, cancelled orders, and customer messages to explain WHY customers are abandoning purchases and what the most common objections are (price, shipping, stock, trust).",
+      inputSchema: z.object({
+        days: z.coerce.number().int().min(1).max(180).optional().describe("Lookback window in days (default 30)"),
+      }),
+      execute: async ({ days = 30 }) => {
+        const sinceIso = new Date(Date.now() - days * 86400000).toISOString();
+        const [cartsRes, msgsRes, cancelledRes] = await Promise.all([
+          supabase
+            .from("carts")
+            .select("id, total, status, items, created_at")
+            .eq("account_id", accountId)
+            .in("status", ["active", "abandoned"])
+            .gte("created_at", sinceIso)
+            .limit(100),
+          supabase
+            .from("messages")
+            .select("content, intent, sentiment")
+            .eq("account_id", accountId)
+            .eq("direction", "incoming")
+            .gte("created_at", sinceIso)
+            .order("created_at", { ascending: false })
+            .limit(250),
+          supabase
+            .from("orders")
+            .select("id, total, status")
+            .eq("account_id", accountId)
+            .eq("status", "cancelled")
+            .gte("created_at", sinceIso)
+            .limit(100),
+        ]);
+
+        const objectionBuckets = {
+          price_or_discount: 0,
+          shipping_or_delivery: 0,
+          size_or_availability: 0,
+          payment_method: 0,
+          trust_or_returns: 0,
+        };
+
+        for (const m of msgsRes?.data || []) {
+          const text = String(m.content || "").toLowerCase();
+          if (/\b(expensive|too much|cheaper|discount|price|غالي|سعر|خصم)\b/i.test(text)) {
+            objectionBuckets.price_or_discount++;
+          }
+          if (/\b(shipping|delivery|how long|late|delay|شحن|توصيل|متأخر)\b/i.test(text)) {
+            objectionBuckets.shipping_or_delivery++;
+          }
+          if (/\b(size|out of stock|sold out|available|مقاس|خلص|متوفر)\b/i.test(text)) {
+            objectionBuckets.size_or_availability++;
+          }
+          if (/\b(instapay|vodafone|cash|cod|visa|card|دفع|كاش)\b/i.test(text)) {
+            objectionBuckets.payment_method++;
+          }
+          if (/\b(return|refund|exchange|original|authentic|استرجاع|استبدال|أصلي)\b/i.test(text)) {
+            objectionBuckets.trust_or_returns++;
+          }
+        }
+
+        const carts = cartsRes?.data || [];
+        const abandonedValue = carts.reduce((sum, c) => sum + (Number(c.total) || 0), 0);
+
+        return {
+          success: true,
+          metric_type: "measured",
+          days,
+          abandoned_carts_count: carts.length,
+          abandoned_carts_value: Number(abandonedValue.toFixed(2)),
+          cancelled_orders_count: (cancelledRes?.data || []).length,
+          objections: objectionBuckets,
+          _action: { type: "navigate", path: "/dashboard/abandoned-carts", label: "View Abandoned Carts" },
+        };
+      },
+    }),
+
+    get_high_intent_opportunities: tool({
+      description:
+        "Find customers currently showing high or ready-to-buy purchase intent who have not completed a purchase yet. Use when the merchant asks 'which customers are ready to buy?' or 'who should I follow up with today?'",
+      inputSchema: z.object({
+        limit: z.coerce.number().int().min(1).max(20).optional().describe("Max customers to return (default 10)"),
+      }),
+      execute: async ({ limit = 10 }) => {
+        const { data: custs, error } = await supabase
+          .from("customers")
+          .select("id, name, phone, channel, total_orders, total_spent, purchase_intent_score, purchase_intent_level, purchase_intent_signals, last_active_at")
+          .eq("account_id", accountId)
+          .gte("purchase_intent_score", 40)
+          .order("purchase_intent_score", { ascending: false })
+          .limit(limit);
+
+        if (error) {
+          return { success: false, error: error.message };
+        }
+
+        return {
+          success: true,
+          metric_type: "measured",
+          opportunities: custs || [],
+          count: (custs || []).length,
+          _action: { type: "navigate", path: "/dashboard/conversations", label: "Open Unified Inbox" },
+        };
       },
     }),
   };
