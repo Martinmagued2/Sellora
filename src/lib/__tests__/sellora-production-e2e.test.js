@@ -7,6 +7,7 @@ import {
   buildSecurityRefusal,
 } from "../ai/security";
 import { classifyDeterministically } from "../ai/router";
+import { decodeFrancoMessage, expandSearchQueryWithFranco } from "../ai/franco";
 import { buildOffTopicRefusal } from "../ai/agents";
 import { extractCustomerMemoriesFromMessage } from "../ai/customer-memory";
 import { classifyCommentDeterministic } from "../ai/comments";
@@ -143,6 +144,39 @@ describe("Sellora Full-System E2E — Scenarios A through H", () => {
       expect(sizeMem?.memoryValue).toBe("M");
       expect(colorMem?.memoryValue).toBe("eswed");
       expect(langMem?.memoryValue).toBe("franco");
+    });
+
+    it("decodes real Egyptian Franco shopping messages accurately (gazma=shoes, zar2ah=blue, ma2asat=sizes) and cleans Cyrillic/Arabic glitches", () => {
+      // Real transcript turns
+      expect(classifyDeterministically("Hello kont 3ayez ashteri gazma men 3andoko")?.intent).toBe("sales");
+      expect(classifyDeterministically("Tab kont 3ayez el zar2ah. Fih menha ma2asat?")?.intent).toBe("sales");
+      expect(classifyDeterministically("Ahh 3ayez wa7da. Martin Magued 01282000932 El rehab new cairo Mafish instapay?")?.intent).toBe("sales");
+
+      const decoded1 = decodeFrancoMessage("Hello kont 3ayez ashteri gazma men 3andoko");
+      expect(decoded1.hasFrancoHints).toBe(true);
+      expect(decoded1.searchTerms).toContain("shoes");
+
+      const decoded2 = decodeFrancoMessage("Tab kont 3ayez el zar2ah. Fih menha ma2asat?");
+      expect(decoded2.hasFrancoHints).toBe(true);
+      expect(decoded2.searchTerms).toContain("blue");
+      expect(decoded2.promptNote).toContain("COLOR BLUE, NOT jackets");
+      expect(decoded2.promptNote).toContain("size / sizes");
+
+      const expanded = expandSearchQueryWithFranco("gazma zar2a");
+      expect(expanded).toContain("shoes");
+      expect(expanded).toContain("blue");
+
+      // Script glitch & broken Arabic sanitizer
+      const glitchy = inspectAiOutput({
+        text: "أهلاً بك! كيف يمكنني مساعدة نفسي؟ لو Ай، عايز اسمك ورقم تليفونك.",
+        businessName: "Sellora",
+        customerMessage: "Blue shoes fih?",
+        toolResults: [],
+      });
+      expect(glitchy.text).not.toMatch(/[\u0400-\u04FF]/);
+      expect(glitchy.text).not.toContain("مساعدة نفسي");
+      expect(glitchy.text).toContain("مساعدتك");
+      expect(glitchy.issues).toContain("script_glitch_cleaned");
     });
   });
 

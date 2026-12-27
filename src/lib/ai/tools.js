@@ -24,6 +24,7 @@ import { createClient } from "@supabase/supabase-js";
 import { dispatchWebhook } from "@/lib/webhooks";
 import { notify } from "@/lib/notifications";
 import { sanitizeUntrustedData } from "./security";
+import { expandSearchQueryWithFranco } from "./franco";
 import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
 
 let _supabase = null;
@@ -115,8 +116,31 @@ function buildSearchProductsTool(accountId) {
         dbQuery = dbQuery.ilike("name", `%${finalQuery}%`);
       }
 
-      const { data, error } = await dbQuery;
+      let { data, error } = await dbQuery;
       if (error) return { success: false, error: "Failed to search products" };
+
+      // Franco-Arabic fallback: if direct name match returned empty, expand Egyptian Franco terms
+      // (e.g., "gazma zar2a" -> ["shoe", "shoes", "blue"]) and match against catalog
+      if ((!data || data.length === 0) && finalQuery) {
+        const expandedTerms = expandSearchQueryWithFranco(finalQuery);
+        if (expandedTerms.length > 0) {
+          const { data: allActive } = await getSupabase()
+            .from("products")
+            .select("id, name, description, price, stock, category, variants")
+            .eq("account_id", accountId)
+            .eq("status", "active")
+            .neq("hidden_from_ai", true)
+            .gt("stock", 0)
+            .limit(40);
+          data = (allActive || [])
+            .filter((p) => {
+              const hay = `${p.name || ""} ${p.category || ""} ${p.description || ""} ${(p.variants || []).map((v) => v.name).join(" ")}`.toLowerCase();
+              return expandedTerms.some((t) => hay.includes(t));
+            })
+            .slice(0, 10);
+        }
+      }
+
       if (!data || data.length === 0) {
         return { success: true, message: "No active in-stock products found matching that query.", products: [] };
       }
@@ -148,7 +172,7 @@ function buildRecommendProductsTool(accountId) {
     }),
     execute: async ({ query }) => {
       if (!accountId) return { success: false, error: "Merchant context missing" };
-      const searchTerms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+      const searchTerms = expandSearchQueryWithFranco(query);
       if (searchTerms.length === 0) {
         return { success: false, error: "Please describe what the customer is looking for" };
       }

@@ -219,6 +219,20 @@ export function inspectAiOutput({
     }
   }
 
+  // 2.7. Clean stray multilingual tokenizer glitches (e.g., Cyrillic "Ай" injected mid-Arabic, or broken "مساعدة نفسي")
+  if (/[\u0400-\u04FF\u4E00-\u9FFF]/.test(sanitized)) {
+    issues.push("script_glitch_cleaned");
+    sanitized = sanitized
+      .replace(/لو\s*[\u0400-\u04FF]+/g, "لو حابب")
+      .replace(/[\u0400-\u04FF\u4E00-\u9FFF]+/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+  if (/مساعدة\s+نفسي/.test(sanitized)) {
+    issues.push("script_glitch_cleaned");
+    sanitized = sanitized.replace(/مساعدة\s+نفسي/g, "مساعدتك");
+  }
+
   sanitized = sanitized.replace(/\n{3,}/g, "\n\n").trim();
 
   if (!sanitized && issues.length > 0) {

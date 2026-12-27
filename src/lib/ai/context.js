@@ -16,6 +16,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData } from "./security";
+import { decodeFrancoMessage } from "./franco";
 import { retrieveRelevantCustomerMemories, formatMemoriesForPrompt } from "./customer-memory";
 import { retrieveCustomerRagContext, rankPersonalizedProducts } from "./customer-rag";
 import { extractConversationState, formatConversationStateForPrompt } from "./conversation-state";
@@ -221,9 +222,11 @@ export async function loadSharedBusinessContext({
 
   // Authoritative Merchant Control Center payment & commerce configuration
   const codEnabled = account.cod_enabled !== false && settingsObj.cod_enabled !== false;
-  const instapayHandle = account.instapay_handle || settingsObj.instapay_handle || null;
+  const instapayEnabled = settingsObj.instapay_enabled !== false;
+  const walletEnabled = settingsObj.wallet_enabled !== false;
+  const instapayHandle = instapayEnabled ? (account.instapay_handle || settingsObj.instapay_handle || null) : null;
   const instapayAccountName = account.instapay_account_name || settingsObj.instapay_account_name || null;
-  const walletNumber = account.wallet_number || settingsObj.wallet_number || null;
+  const walletNumber = walletEnabled ? (account.wallet_number || settingsObj.wallet_number || null) : null;
   const walletProvider = account.wallet_provider || settingsObj.wallet_provider || "Vodafone Cash";
   const paymentInstructions = account.payment_instructions || settingsObj.payment_instructions || null;
   const paymentVerificationMode =
@@ -232,6 +235,9 @@ export async function loadSharedBusinessContext({
   const freeShippingThreshold =
     Number(account.free_shipping_threshold ?? settingsObj.free_shipping_threshold ?? 0) || 0;
   const francoEnabled = account.ai_franco_enabled !== false && settingsObj.ai_franco_enabled !== false;
+  const francoAnalysis = francoEnabled
+    ? decodeFrancoMessage(customerMessage)
+    : { hasFrancoHints: false, hints: [], searchTerms: [], promptNote: "" };
 
   const paymentMethods = [];
   const paymentConfig = {
@@ -265,6 +271,7 @@ export async function loadSharedBusinessContext({
     paymentMethods,
     paymentConfig,
     francoEnabled,
+    francoAnalysis,
     stores: staticData.stores || [],
     primaryStore: staticData.primaryStore || null,
     products,
@@ -297,6 +304,11 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
   const parts = [];
   const currency = ctx.currency || "EGP";
 
+  // 0. Internal Egyptian Franco-Arabic semantic comprehension note (private — never echoed)
+  if (ctx.francoAnalysis?.hasFrancoHints && ctx.francoAnalysis.promptNote) {
+    parts.push(ctx.francoAnalysis.promptNote);
+  }
+
   // 1. Storefront URL, Payment Methods & Shipping Rules (Owner Control Center)
   if (ctx.primaryStore?.url) {
     parts.push(
@@ -304,7 +316,7 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
     );
   }
 
-  let payBlock = `\n\n═══ STORE PAYMENT METHODS & SHIPPING RULES ═══\nAccepted payment methods: ${ctx.paymentMethods.join(" | ")}. NEVER offer payment methods not listed here.`;
+  let payBlock = `\n\n═══ STORE PAYMENT METHODS & SHIPPING RULES ═══\nAccepted payment methods: ${ctx.paymentMethods.join(" | ")}. NEVER offer payment methods not listed here.\n• IMPORTANT: When asking the customer how they want to pay, mention ALL accepted payment methods listed above (do NOT say COD-only if InstaPay or Mobile Wallet is also listed!).`;
   if (ctx.paymentConfig?.codEnabled === false) {
     payBlock += `\n• Cash on Delivery (COD) is DISABLED for this store — do NOT offer COD.`;
   }

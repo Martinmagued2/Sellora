@@ -55,7 +55,7 @@ const SUPPORT_COMPLAINT_PATTERNS = [
 
 const SALES_PATTERNS = [
   /\b(what\s+(products\s+)?do\s+you\s+sell|do\s+you\s+have|show\s+me\s+(your\s+)?(products|catalog|menu|website|store)|store\s+link|website\s+link|where\s+can\s+i\s+order|how\s+much|price|cost|available|in\s+stock|size|color|colour|variant|coupon|promo\s*code|discount|recommend|suggest|buy|place\s+an?\s+order|i\s+want\s+to\s+order|add\s+to\s+cart|checkout|shipping\s+fee|instapay|vodafone\s+cash)\b/i,
-  /\b(3ayz\s+a3raf|3ayza\s+a3raf|el\s+se3r|se3r|b\s*kam|be\s*kam|bkam|bekam|feh\s+menno|fi\s+menno|fih\s+menno|colors\s+tany|alwan|ma2as|ma2asat|momken\s+a7gez|a7gez\s+wa7ed|a3mel\s+order|el\s+shipping\s+be\s*kam|el\s+tawseel\s+be\s*kam|3andoko|3andkom|el\s+website|link\s+el\s+store|motawafer|mawgood)\b/i,
+  /\b(3ayez|3ayz|3ayza|3awz|3awza|ashteri|eshteri|ashtry|gazma|gezam|kochi|kotshee|shanta|shonat|bantalon|sa3a|zar2a|zar2ah|azra2|7amra|a7mar|wa7da|wa7ed|el\s+se3r|se3r|b\s*kam|be\s*kam|bkam|bekam|feh\s+menno|fi\s+menno|fih\s+menno|fih\s+menha|feh\s+menha|colors\s+tany|alwan|ma2as|ma2asat|momken\s+a7gez|a7gez\s+wa7ed|a3mel\s+order|el\s+shipping\s+be\s*kam|el\s+tawseel\s+be\s*kam|3andoko|3andkom|el\s+website|link\s+el\s+store|motawafer|mawgood|mafish\s+instapay|enstapay)\b/i,
   /(بكام|السعر|أسعار|عندكم\s+إيه|بتبيعوا\s+إيه|متاح|متوفر|مقاس|مقاسات|لون|ألوان|كود\s+خصم|كوبون|خصم|عايز\s+أطلب|عايزة\s+أطلب|أطلب\s+إزاي|رشحلي|اقترحلي|لينك\s+المتجر|موقع|ويب\s*سايت|الشحن\s+بكام|انستاباي|فودافون\s+كاش)/,
   /\b(combien|prix|disponible|en\s+stock|taille|couleur|code\s+promo|commander|acheter)\b/i,
 ];
