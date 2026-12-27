@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { ShoppingBag, Search, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star, Plus, RotateCcw, CheckCircle2, XCircle, AlertTriangle, FileImage } from "lucide-react";
+import { ShoppingBag, Search, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star, Plus, RotateCcw, CheckCircle2, XCircle, AlertTriangle, FileImage, Download, Printer, ShieldAlert } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentStore } from "@/lib/store-context";
 import { useEffectiveAccount } from "@/lib/account-context";
@@ -11,6 +11,7 @@ import { useConfirm } from "../components/ConfirmProvider";
 import { PageSkeleton } from "@/components/SkeletonLoader";
 import StatusPipeline from "../components/StatusPipeline";
 import EmptyState from "../components/EmptyState";
+import { generateOrdersCsv, buildPrintableInvoiceHtml } from "@/lib/commerce/order-export";
 
 const statusColors = {
   pending: "pending", confirmed: "confirmed", processing: "confirmed", shipped: "active",
@@ -62,7 +63,7 @@ export default function OrdersPage() {
     const accId = effectiveAccountId || user.id;
     let query = supabase
       .from("orders")
-      .select("*, customer:customers(name, phone)")
+      .select("*, customer:customers(id, name, phone, is_blacklisted, blacklist_reason)")
       .eq("account_id", accId)
       .order("created_at", { ascending: false });
 
@@ -245,11 +246,103 @@ export default function OrdersPage() {
     );
   };
 
+  const handleExportCsv = (format = "standard") => {
+    if (!orders || orders.length === 0) {
+      toast.warning("No orders to export for this filter.");
+      return;
+    }
+    const csv = generateOrdersCsv(orders, format);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sellora-orders-${format}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${orders.length} order(s) in ${format.toUpperCase()} CSV format`);
+  };
+
+  const handlePrintInvoices = (targetOrders) => {
+    const list = Array.isArray(targetOrders) ? targetOrders : [targetOrders].filter(Boolean);
+    if (list.length === 0) {
+      toast.warning("No orders to print.");
+      return;
+    }
+    const html = buildPrintableInvoiceHtml(list, { business_name: "Sellora Store" });
+    const w = window.open("", "_blank", "width=860,height=900");
+    if (!w) {
+      toast.error("Popup blocked — please allow popups to print invoices.");
+      return;
+    }
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  };
+
+  const handleToggleBlacklist = async (order) => {
+    const customerId = order?.customer?.id || order?.customer_id;
+    if (!customerId) {
+      toast.error("No linked customer record to blacklist");
+      return;
+    }
+    const nextState = !order?.customer?.is_blacklisted;
+    const ok = await confirmAction({
+      title: nextState ? "Blacklist Customer from COD?" : "Remove Customer from Blacklist?",
+      message: nextState
+        ? `${order.customer?.name || "This customer"} will be blocked from Cash on Delivery and required to pay via InstaPay / Wallet.`
+        : `Allow ${order.customer?.name || "this customer"} to place Cash on Delivery orders again?`,
+      confirmText: nextState ? "Blacklist Customer" : "Remove Blacklist",
+      danger: nextState,
+    });
+    if (!ok) return;
+
+    setUpdatingOrder(true);
+    try {
+      const res = await fetch("/api/customers/blacklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId,
+          is_blacklisted: nextState,
+          reason: nextState ? `Flagged from order ${order.order_number}` : "",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to update blacklist");
+      toast.success(nextState ? "Customer blacklisted from COD" : "Customer removed from blacklist");
+      if (viewOrder?.id === order.id) {
+        setViewOrder((prev) => ({
+          ...prev,
+          customer: { ...(prev.customer || {}), is_blacklisted: nextState },
+        }));
+      }
+      fetchOrders();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setUpdatingOrder(false);
+    }
+  };
+
   return (
     <>
       <div className="page-header">
         <h1>Orders</h1>
-        <div className="page-header-actions">
+        <div className="page-header-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleExportCsv("bosta")} title="Export Bosta-ready Excel CSV">
+            <Download size={14} /> Bosta CSV
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleExportCsv("mylerz")} title="Export Mylerz-ready Excel CSV">
+            <Download size={14} /> Mylerz CSV
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleExportCsv("standard")} title="Export full Orders CSV">
+            <Download size={14} /> CSV
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlePrintInvoices(orders)} title="Print invoices for current filtered orders">
+            <Printer size={14} /> Print All
+          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
             <Plus size={15} /> Create Order
           </button>
@@ -332,7 +425,39 @@ export default function OrdersPage() {
                       )}
                     </td>
                     <td>
-                      <div style={{ fontWeight: 500 }}>{order.customer?.name || "Unknown"}</div>
+                      <div style={{ fontWeight: 500, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span>{order.customer?.name || "Unknown"}</span>
+                        {(order.customer?.is_blacklisted || order.cod_risk_level === "high") && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              background: "rgba(239,68,68,0.16)",
+                              color: "#f87171",
+                              border: "1px solid rgba(239,68,68,0.4)",
+                            }}
+                          >
+                            {order.customer?.is_blacklisted ? "Blacklisted" : "High COD Risk"}
+                          </span>
+                        )}
+                        {!order.customer?.is_blacklisted && order.cod_risk_level === "medium" && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 600,
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              background: "rgba(245,158,11,0.14)",
+                              color: "#fbbf24",
+                              border: "1px solid rgba(245,158,11,0.35)",
+                            }}
+                          >
+                            Med Risk
+                          </span>
+                        )}
+                      </div>
                       <div style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)" }}>{order.customer?.phone}</div>
                     </td>
                     <td>
@@ -662,6 +787,28 @@ export default function OrdersPage() {
               </div>
             </div>
             <div className="modal-footer" style={{ flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => handlePrintInvoices([viewOrder])}
+              >
+                <Printer size={13} /> Print Invoice
+              </button>
+              {(viewOrder.customer?.id || viewOrder.customer_id) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={
+                    viewOrder.customer?.is_blacklisted
+                      ? { color: "#4ade80", borderColor: "rgba(34,197,94,0.35)" }
+                      : { color: "#fbbf24", borderColor: "rgba(245,158,11,0.35)" }
+                  }
+                  disabled={updatingOrder}
+                  onClick={() => handleToggleBlacklist(viewOrder)}
+                >
+                  <ShieldAlert size={13} /> {viewOrder.customer?.is_blacklisted ? "Unblacklist" : "Blacklist COD"}
+                </button>
+              )}
               {viewOrder.status !== "cancelled" && viewOrder.status !== "returned" && (
                 <button
                   type="button"

@@ -85,6 +85,59 @@ export default function StorefrontPage() {
 
   const storageKey = slug ? `sellora_store_cart_${slug}` : null;
 
+  // Initialize merchant Meta Pixel & TikTok Pixel safely when configured
+  useEffect(() => {
+    const SAFE_ID_RE = /^[0-9A-Za-z_-]{5,40}$/;
+    const metaId = store?.metaPixelId && SAFE_ID_RE.test(store.metaPixelId) ? store.metaPixelId : null;
+    const tiktokId = store?.tiktokPixelId && SAFE_ID_RE.test(store.tiktokPixelId) ? store.tiktokPixelId : null;
+
+    if (metaId && typeof window !== "undefined" && !window.__selloraMetaPixelLoaded) {
+      window.__selloraMetaPixelLoaded = true;
+      (function (f, b, e, v, n, t, s) {
+        if (f.fbq) return;
+        n = f.fbq = function () {
+          n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
+        };
+        if (!f._fbq) f._fbq = n;
+        n.push = n;
+        n.loaded = true;
+        n.version = "2.0";
+        n.queue = [];
+        t = b.createElement(e);
+        t.async = true;
+        t.src = v;
+        s = b.getElementsByTagName(e)[0];
+        if (s && s.parentNode) s.parentNode.insertBefore(t, s);
+      })(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
+      window.fbq("init", metaId);
+      window.fbq("track", "PageView");
+    }
+
+    if (tiktokId && typeof window !== "undefined" && !window.__selloraTiktokPixelLoaded) {
+      window.__selloraTiktokPixelLoaded = true;
+      (function (w, d, t) {
+        w.TiktokAnalyticsObject = t;
+        const ttq = (w[t] = w[t] || []);
+        ttq.methods = ["page", "track", "identify", "instances", "debug", "on", "off", "once", "ready", "alias", "group", "enableCookie", "disableCookie"];
+        ttq.setAndDefer = function (obj, method) {
+          obj[method] = function () {
+            obj.push([method].concat(Array.prototype.slice.call(arguments, 0)));
+          };
+        };
+        for (let i = 0; i < ttq.methods.length; i++) ttq.setAndDefer(ttq, ttq.methods[i]);
+        ttq.load = function (id) {
+          const s = d.createElement("script");
+          s.async = true;
+          s.src = `https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=${encodeURIComponent(id)}&lib=${t}`;
+          const first = d.getElementsByTagName("script")[0];
+          if (first && first.parentNode) first.parentNode.insertBefore(s, first);
+        };
+        ttq.load(tiktokId);
+        ttq.page();
+      })(window, document, "ttq");
+    }
+  }, [store?.metaPixelId, store?.tiktokPixelId]);
+
   // Restore saved cart from localStorage on mount
   useEffect(() => {
     if (!storageKey) return;
@@ -198,6 +251,27 @@ export default function StorefrontPage() {
     setOrderConfirmation(null);
     setAddedKey(key);
     setTimeout(() => setAddedKey((prev) => (prev === key ? null : prev)), 1600);
+
+    // Fire browser ad pixel AddToCart events if configured
+    try {
+      if (typeof window !== "undefined" && typeof window.fbq === "function") {
+        window.fbq("track", "AddToCart", {
+          content_ids: [product.id],
+          content_name: product.name,
+          content_type: "product",
+          value: unitPrice,
+          currency: product.currency || store?.currency || "EGP",
+        });
+      }
+      if (typeof window !== "undefined" && window.ttq && typeof window.ttq.track === "function") {
+        window.ttq.track("AddToCart", {
+          content_id: product.id,
+          content_name: product.name,
+          value: unitPrice,
+          currency: product.currency || store?.currency || "EGP",
+        });
+      }
+    } catch {}
 
     // Sync asynchronously after state update
     setTimeout(() => {

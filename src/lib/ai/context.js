@@ -17,6 +17,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData } from "./security";
 import { decodeFrancoMessage } from "./franco";
+import { formatShippingZonesForPrompt } from "@/lib/commerce/shipping-zones";
 import { retrieveRelevantCustomerMemories, formatMemoriesForPrompt } from "./customer-memory";
 import { retrieveCustomerRagContext, rankPersonalizedProducts } from "./customer-rag";
 import { extractConversationState, formatConversationStateForPrompt } from "./conversation-state";
@@ -324,8 +325,16 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
     payBlock += `\n• Additional Payment Instructions: ${sanitizeUntrustedData(ctx.paymentConfig.paymentInstructions, 250)}`;
   }
   payBlock += `\n• Electronic Payment Verification Policy: Payment proofs/screenshots ALWAYS require verification before marking an order as paid — NEVER tell a customer their electronic transfer is paid solely because they sent an image.`;
-  if (ctx.paymentConfig?.shippingFee > 0) {
-    payBlock += `\n• Standard Shipping Fee: ${ctx.paymentConfig.shippingFee} ${currency}${ctx.paymentConfig.freeShippingThreshold > 0 ? ` (Free shipping on orders >= ${ctx.paymentConfig.freeShippingThreshold} ${currency})` : ""}.`;
+  const shippingPromptText = formatShippingZonesForPrompt(
+    {
+      ...(ctx.account?.settings && typeof ctx.account.settings === "object" ? ctx.account.settings : {}),
+      shipping_fee: ctx.paymentConfig?.shippingFee,
+      free_shipping_threshold: ctx.paymentConfig?.freeShippingThreshold,
+    },
+    currency
+  );
+  if (shippingPromptText) {
+    payBlock += `\n${shippingPromptText}`;
   }
   parts.push(payBlock);
 

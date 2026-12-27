@@ -40,7 +40,7 @@ export async function GET(req) {
         id, account_id, slug, name, description, logo_url, banner_url,
         whatsapp_number, instagram_handle, facebook_page,
         is_active, theme, created_at,
-        accounts!inner(business_name, country, currency, ai_personality)
+        accounts!inner(business_name, country, currency, ai_personality, settings)
       `)
       .eq("slug", slug)
       .eq("is_active", true)
@@ -118,6 +118,8 @@ export async function GET(req) {
         bannerUrl: store.banner_url,
         whatsappNumber: store.whatsapp_number,
         instagramHandle: store.instagram_handle,
+        metaPixelId: store.accounts?.settings?.meta_pixel_id || null,
+        tiktokPixelId: store.accounts?.settings?.tiktok_pixel_id || null,
         facebookPage: store.facebook_page,
         currency: store.accounts?.currency || "EGP",
         country: store.accounts?.country,

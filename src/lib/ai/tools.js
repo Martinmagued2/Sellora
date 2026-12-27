@@ -26,6 +26,9 @@ import { notify } from "@/lib/notifications";
 import { sanitizeUntrustedData } from "./security";
 import { expandSearchQueryWithFranco } from "./franco";
 import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
+import { resolveShippingQuote } from "@/lib/commerce/shipping-zones";
+import { evaluateCodRisk } from "@/lib/commerce/cod-risk";
+import { fireMetaCapiPurchase } from "@/lib/marketing/meta-capi";
 
 let _supabase = null;
 function getSupabase() {
@@ -1189,37 +1192,124 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
         // Electronic payments (InstaPay / Vodafone Cash) -> "pending" + payment_status "awaiting_payment"
         // (NEVER marked paid automatically until verified/approved!)
         const isElectronicPayment = ["instapay", "vodafone_cash", "bank_transfer"].includes(finalPaymentMethod);
-        const appliedShippingFee =
-          shippingFeeCfg > 0 && !(freeShipThreshold > 0 && total >= freeShipThreshold)
-            ? shippingFeeCfg
-            : 0;
+        const shippingQuote = resolveShippingQuote({
+          address: finalShippingAddress,
+          subtotal: total,
+          settings: {
+            ...acctSettings,
+            shipping_fee: shippingFeeCfg,
+            free_shipping_threshold: freeShipThreshold,
+          },
+          fallbackFee: shippingFeeCfg,
+        });
+        const appliedShippingFee = shippingQuote.shippingFee;
         const finalTotalWithShipping = Number((total + appliedShippingFee).toFixed(2));
+
+        // 4a. COD Fake-Order Shield (Risk Scoring & Blacklist Enforcement)
+        let codRisk = { score: 0, level: "low", reasons: [], codBlocked: false };
+        if (!isElectronicPayment) {
+          try {
+            const [{ data: custRow }, { data: priorOrders }] = await Promise.all([
+              supabase
+                .from("customers")
+                .select("id, phone, is_blacklisted, blacklist_reason")
+                .eq("id", customerId)
+                .eq("account_id", accountId)
+                .maybeSingle(),
+              supabase
+                .from("orders")
+                .select("status")
+                .eq("account_id", accountId)
+                .eq("customer_id", customerId)
+                .limit(50),
+            ]);
+            codRisk = evaluateCodRisk({
+              customer: custRow,
+              priorOrders: priorOrders || [],
+              orderTotal: finalTotalWithShipping,
+              shippingAddress: finalShippingAddress,
+              customerPhone: customerPhone || customer_phone || custRow?.phone || "",
+              settings: acctSettings,
+            });
+            if (codRisk.codBlocked) {
+              return {
+                success: false,
+                cod_blocked: true,
+                risk_level: codRisk.level,
+                risk_reasons: codRisk.reasons,
+                error:
+                  "Cash on Delivery is unavailable for this order (prepayment required). Please politely ask the customer to pay via InstaPay or Mobile Wallet instead.",
+              };
+            }
+          } catch (riskErr) {
+            console.warn("[create_order] COD risk evaluation warning:", riskErr?.message);
+          }
+        }
+
         const initialOrderStatus = !isElectronicPayment && autoConfirmCod ? "confirmed" : "pending";
         const initialPaymentStatus = isElectronicPayment ? "awaiting_payment" : "pending";
 
-        const { data: order, error } = await supabase
+        const baseOrderPayload = {
+          account_id: accountId,
+          customer_id: customerId,
+          items: dbItems,
+          subtotal: Number(subtotal.toFixed(2)),
+          shipping_cost: Number(appliedShippingFee.toFixed(2)),
+          total: finalTotalWithShipping,
+          coupon_id: couponId,
+          coupon_code: couponId ? normalizedCoupon : null,
+          discount_amount: Number(discountAmount.toFixed(2)),
+          status: initialOrderStatus,
+          payment_method: finalPaymentMethod,
+          payment_status: initialPaymentStatus,
+          shipping_address: finalShippingAddress,
+          source: "ai_agent",
+        };
+
+        let { data: order, error } = await supabase
           .from("orders")
           .insert({
-            account_id: accountId,
-            customer_id: customerId,
-            items: dbItems,
-            subtotal: Number(subtotal.toFixed(2)),
-            total: finalTotalWithShipping,
-            coupon_id: couponId,
-            coupon_code: couponId ? normalizedCoupon : null,
-            discount_amount: Number(discountAmount.toFixed(2)),
-            status: initialOrderStatus,
-            payment_method: finalPaymentMethod,
-            payment_status: initialPaymentStatus,
-            shipping_address: finalShippingAddress,
-            source: "ai_agent",
+            ...baseOrderPayload,
+            cod_risk_score: codRisk.score,
+            cod_risk_level: codRisk.level,
+            cod_risk_reasons: codRisk.reasons,
+            shipping_zone: shippingQuote.zoneLabel || null,
           })
           .select("id, order_number")
           .single();
 
+        // Backward-compatible fallback if migration 088 columns aren't applied yet
+        if (error && /column|schema cache/i.test(error.message || "")) {
+          const fallbackRes = await supabase
+            .from("orders")
+            .insert(baseOrderPayload)
+            .select("id, order_number")
+            .single();
+          order = fallbackRes.data;
+          error = fallbackRes.error;
+        }
+
         if (error || !order) {
           console.error("[create_order] DB insert failed:", error?.message);
           return { success: false, error: "Failed to create order in database. No order was placed." };
+        }
+
+        // Fire server-side Meta CAPI Purchase event for confirmed DM orders (best-effort)
+        if (initialOrderStatus === "confirmed") {
+          fireMetaCapiPurchase({
+            db: supabase,
+            accountId,
+            order: {
+              id: order.id,
+              order_number: order.order_number,
+              customer_id: customerId,
+              items: dbItems,
+              total: finalTotalWithShipping,
+              currency,
+              customer_phone: customerPhone || customer_phone || null,
+            },
+            actionSource: "chat",
+          }).catch(() => {});
         }
 
         // 5. Decrement stock (tenant-scoped)

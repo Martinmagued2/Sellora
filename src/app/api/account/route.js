@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServiceRoleClient, getAuthUser } from "@/lib/auth-helper";
 import { invalidateMerchantContext } from "@/lib/ai/context";
+import { encryptToken, isEncrypted } from "@/lib/token-encryption";
 
 /**
  * PATCH /api/account
@@ -69,6 +70,14 @@ function stripSensitiveAccountFields(account) {
       delete safe[key];
     }
   }
+  // Never leak raw Meta CAPI access token back to the client
+  if (safe.settings && typeof safe.settings === "object" && safe.settings.meta_capi_token) {
+    safe.settings = {
+      ...safe.settings,
+      meta_capi_token_configured: true,
+    };
+    delete safe.settings.meta_capi_token;
+  }
   return safe;
 }
 
@@ -100,6 +109,36 @@ export async function PATCH(request) {
     }
 
     const supabase = getServiceRoleClient();
+
+    // Preserve & encrypt `settings.meta_capi_token` safely server-side
+    if (updates.settings && typeof updates.settings === "object") {
+      const incomingSettings = { ...updates.settings };
+      delete incomingSettings.meta_capi_token_configured;
+
+      if (typeof incomingSettings.meta_capi_token === "string") {
+        const trimmed = incomingSettings.meta_capi_token.trim();
+        if (trimmed) {
+          incomingSettings.meta_capi_token = isEncrypted(trimmed) ? trimmed : encryptToken(trimmed);
+        } else {
+          // Empty string preserves existing token unless explicitly cleared via clear_meta_capi_token
+          delete incomingSettings.meta_capi_token;
+        }
+      }
+
+      if (!incomingSettings.meta_capi_token && !incomingSettings.clear_meta_capi_token) {
+        const { data: existingAcc } = await supabase
+          .from("accounts")
+          .select("settings")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (existingAcc?.settings?.meta_capi_token) {
+          incomingSettings.meta_capi_token = existingAcc.settings.meta_capi_token;
+        }
+      }
+      delete incomingSettings.clear_meta_capi_token;
+      updates.settings = incomingSettings;
+    }
+
     const { error: updateError } = await supabase
       .from("accounts")
       .update(updates)

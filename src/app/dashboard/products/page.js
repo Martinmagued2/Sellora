@@ -438,11 +438,13 @@ export default function ProductsPage() {
       baseStock = parseInt(fd.get("stock"));
     }
 
+    const parsedCost = parseFloat(fd.get("cost_price"));
     const payload = {
       account_id: user.id,
       name: fd.get("name"),
       description: fd.get("description"),
       price: basePrice,
+      cost_price: Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : 0,
       category: fd.get("category"),
       stock: baseStock,
       status: fd.get("status") || "active",
@@ -459,12 +461,22 @@ export default function ProductsPage() {
     if (editingProduct) {
       const { error: updateError } = await supabase.from("products").update(payload).eq("id", editingProduct.id).eq("account_id", user.id);
       error = updateError;
+      if (error && /cost_price|schema cache/i.test(error.message || "")) {
+        const { cost_price: _ignore, ...fallbackPayload } = payload;
+        const retry = await supabase.from("products").update(fallbackPayload).eq("id", editingProduct.id).eq("account_id", user.id);
+        error = retry.error;
+      }
     } else {
       if (!imageUrl && !editingProduct) {
         payload.image_urls = [];
       }
       const { error: insertError } = await supabase.from("products").insert(payload);
       error = insertError;
+      if (error && /cost_price|schema cache/i.test(error.message || "")) {
+        const { cost_price: _ignore, ...fallbackPayload } = payload;
+        const retry = await supabase.from("products").insert(fallbackPayload);
+        error = retry.error;
+      }
     }
 
     if (!error) {
@@ -1114,6 +1126,18 @@ export default function ProductsPage() {
                     Price and stock are set per variant below. Remove all variants to use a single price/stock instead.
                   </div>
                 )}
+                <div className="form-group">
+                  <label className="form-label">Cost Price / COGS (EGP) — Optional (for Profit &amp; Expenses)</label>
+                  <input
+                    type="number"
+                    name="cost_price"
+                    className="form-input"
+                    placeholder="0.00"
+                    defaultValue={editingProduct?.cost_price ?? ""}
+                    min="0"
+                    step="0.01"
+                  />
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-md)" }}>
                   <div className="form-group">
                     <label className="form-label">Category</label>

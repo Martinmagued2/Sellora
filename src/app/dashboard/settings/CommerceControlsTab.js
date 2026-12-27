@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCard, Truck, Bot, ShieldCheck, Globe } from "lucide-react";
+import { CreditCard, Truck, Bot, ShieldCheck, Globe, ShieldAlert, BarChart3 } from "lucide-react";
 
 /**
  * Business Owner Control Center — Commerce, Payments, Shipping & AI Behavior
@@ -21,6 +21,18 @@ export default function CommerceControlsTab({ account, updateField }) {
   const walletEnabled = settings.wallet_enabled !== false;
   const aiFrancoEnabled = settings.ai_franco_enabled !== false;
   const paymentVerificationMode = settings.payment_verification_mode || "human_approval";
+  const shippingZones = settings.shipping_zones && typeof settings.shipping_zones === "object" ? settings.shipping_zones : {};
+  const blockCodHighRisk = settings.block_cod_for_high_risk === true;
+
+  const updateShippingZone = (zoneKey, rawVal) => {
+    const nextZones = { ...shippingZones };
+    if (rawVal === "" || rawVal === null) {
+      delete nextZones[zoneKey];
+    } else {
+      nextZones[zoneKey] = Math.max(0, Number(rawVal) || 0);
+    }
+    updateSetting("shipping_zones", nextZones);
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)" }}>
@@ -237,6 +249,171 @@ export default function CommerceControlsTab({ account, updateField }) {
               <p style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)", marginTop: 6 }}>
                 Orders at or above this subtotal qualify for free shipping.
               </p>
+            </div>
+          </div>
+
+          <div style={{ marginTop: "var(--space-lg)", paddingTop: "var(--space-lg)", borderTop: "1px solid var(--border-subtle)" }}>
+            <div style={{ fontWeight: 600, fontSize: "var(--font-size-sm)", marginBottom: 4 }}>
+              Egyptian Governorate Shipping Zones (Optional)
+            </div>
+            <p style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)", marginBottom: 12 }}>
+              Sellora AI automatically detects Cairo/Giza, Alexandria, Delta, or Upper Egypt from customer addresses (English, Arabic &amp; Franco) and applies the exact rate.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-md)" }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Cairo &amp; Giza ({account.currency || "EGP"})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g., 60"
+                  value={shippingZones.cairo_giza ?? ""}
+                  onChange={(e) => updateShippingZone("cairo_giza", e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Alexandria ({account.currency || "EGP"})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g., 75"
+                  value={shippingZones.alexandria ?? ""}
+                  onChange={(e) => updateShippingZone("alexandria", e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Delta &amp; Suez Canal ({account.currency || "EGP"})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g., 85"
+                  value={shippingZones.delta_canal ?? ""}
+                  onChange={(e) => updateShippingZone("delta_canal", e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Upper Egypt, Red Sea &amp; Sinai ({account.currency || "EGP"})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g., 105"
+                  value={shippingZones.upper_redsea ?? ""}
+                  onChange={(e) => updateShippingZone("upper_redsea", e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* COD Fake-Order Shield */}
+      <div className="dashboard-panel">
+        <div className="dashboard-panel-header">
+          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <ShieldAlert size={17} /> COD Fake-Order Shield &amp; Risk Rules
+          </h3>
+        </div>
+        <div className="dashboard-panel-body" style={{ padding: "var(--space-xl)", display: "flex", flexDirection: "column", gap: "var(--space-md)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "var(--space-md)", borderRadius: "var(--radius-md)", background: "var(--bg-glass)", border: "1px solid var(--border-subtle)" }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: "var(--font-size-sm)" }}>Require InstaPay / Wallet prepayment for High-Risk COD buyers</div>
+              <div style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)" }}>
+                Blacklisted customers are always blocked from COD. Enable this to also require prepayment for serial returners and high-risk COD orders.
+              </div>
+            </div>
+            <label className="toggle-switch">
+              <input
+                type="checkbox"
+                checked={blockCodHighRisk}
+                onChange={(e) => updateSetting("block_cod_for_high_risk", e.target.checked)}
+              />
+              <span className="toggle-slider" />
+            </label>
+          </div>
+
+          <div className="form-group" style={{ marginBottom: 0, maxWidth: 340 }}>
+            <label className="form-label">First-Time High-Value COD Risk Threshold ({account.currency || "EGP"})</label>
+            <input
+              type="number"
+              min="0"
+              step="50"
+              className="form-input"
+              placeholder="2500"
+              value={settings.high_risk_cod_threshold ?? 2500}
+              onChange={(e) => updateSetting("high_risk_cod_threshold", Number(e.target.value) || 2500)}
+            />
+            <p style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)", marginTop: 6 }}>
+              First-time COD orders above this total get an elevated risk score for manual review.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Ad Tracking — Meta Pixel, TikTok Pixel & DM Conversions API (CAPI) */}
+      <div className="dashboard-panel">
+        <div className="dashboard-panel-header">
+          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <BarChart3 size={17} /> Ad Pixels &amp; Meta DM Conversions API (CAPI)
+          </h3>
+        </div>
+        <div className="dashboard-panel-body" style={{ padding: "var(--space-xl)", display: "flex", flexDirection: "column", gap: "var(--space-md)" }}>
+          <p style={{ fontSize: "var(--font-size-sm)", color: "var(--text-secondary)", margin: 0 }}>
+            Track storefront visits &amp; add-to-cart events AND automatically send server-side Meta CAPI <strong>Purchase</strong> events whenever Sellora AI closes an order in Instagram, Facebook, or WhatsApp DMs.
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-md)" }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Meta Pixel / Dataset ID</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g., 123456789012345"
+                value={settings.meta_pixel_id || ""}
+                onChange={(e) => updateSetting("meta_pixel_id", e.target.value.trim())}
+              />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">TikTok Pixel ID</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g., C9ABC123DEF456"
+                value={settings.tiktok_pixel_id || ""}
+                onChange={(e) => updateSetting("tiktok_pixel_id", e.target.value.trim())}
+              />
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "var(--space-md)" }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">
+                Meta Conversions API (CAPI) Access Token{" "}
+                {settings.meta_capi_token_configured && (
+                  <span style={{ color: "#4ade80", fontSize: 11, fontWeight: 600 }}>(Configured &amp; Encrypted)</span>
+                )}
+              </label>
+              <input
+                type="password"
+                className="form-input"
+                placeholder={settings.meta_capi_token_configured ? "Leave blank to keep existing encrypted token" : "EAA..."}
+                value={settings.meta_capi_token || ""}
+                onChange={(e) => updateSetting("meta_capi_token", e.target.value)}
+              />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Meta Test Event Code (Optional)</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="TEST12345"
+                value={settings.meta_capi_test_code || ""}
+                onChange={(e) => updateSetting("meta_capi_test_code", e.target.value.trim())}
+              />
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { executeMatchingFlows } from "@/lib/automation/flow-engine";
 import { notify } from "@/lib/notifications";
 import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
 import { notifyCustomerOnPaymentDecision } from "@/lib/payments/proof-handler";
+import { fireMetaCapiPurchase } from "@/lib/marketing/meta-capi";
 
 let _admin = null;
 function admin() {
@@ -276,6 +277,16 @@ export async function PATCH(request) {
         decision: payment_decision,
       }).catch(() => ({ notified: false }));
       customerNotified = Boolean(notifyRes?.notified);
+
+      // Fire server-side Meta CAPI Purchase event upon merchant approval of electronic payment
+      if (payment_decision === "approve") {
+        fireMetaCapiPurchase({
+          db,
+          accountId: acctId,
+          order: updated,
+          actionSource: updated.channel === "storefront" ? "website" : "chat",
+        }).catch(() => {});
+      }
     }
 
     if (updates.status && updates.status !== existing.status) {

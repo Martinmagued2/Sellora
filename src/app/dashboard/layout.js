@@ -128,6 +128,7 @@ const sidebarLinks = [
     section: "Growth",
     links: [
       { href: "/dashboard/analytics", icon: BarChart3, labelKey: "nav_analytics", label: "Analytics" },
+      { href: "/dashboard/profitability", icon: CreditCard, labelKey: "nav_profitability", label: "Profit & Expenses" },
       { href: "/dashboard/campaigns", icon: Megaphone, labelKey: "nav_campaigns", label: "Campaigns" },
       { href: "/dashboard/segments", icon: Target, labelKey: "nav_segments", label: "Segments" },
       { href: "/dashboard/ab-tests", icon: FlaskConical, labelKey: "nav_ab_tests", label: "A/B Tests" },
