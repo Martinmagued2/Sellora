@@ -646,3 +646,33 @@ export function checkFacebookPrivateReplyEligibility(comment, { hasAccessToken =
 
   return { eligible: true, reason: "eligible", label: "Eligible (1x private reply within 7 days)" };
 }
+
+// ─── Best-Effort Post / Media Caption Fetchers (for Comment -> Product Resolution) ───
+
+export async function getInstagramMediaCaption({ mediaId, accessToken, timeoutMs = 4000 }) {
+  if (!mediaId || !accessToken) return { ok: false, caption: null, permalink: null };
+  const res = await metaGraphRequest(
+    `/${encodeURIComponent(mediaId)}?fields=caption,permalink`,
+    { method: "GET", accessToken, timeoutMs }
+  );
+  if (!res.ok) return { ok: false, caption: null, permalink: null };
+  return {
+    ok: true,
+    caption: typeof res.data?.caption === "string" ? res.data.caption.slice(0, 1000) : null,
+    permalink: typeof res.data?.permalink === "string" ? res.data.permalink : null,
+  };
+}
+
+export async function getFacebookPostCaption({ postId, accessToken, timeoutMs = 4000 }) {
+  if (!postId || !accessToken) return { ok: false, caption: null, permalink: null };
+  const res = await metaGraphRequest(
+    `/${encodeURIComponent(postId)}?fields=message,permalink_url`,
+    { method: "GET", accessToken, timeoutMs }
+  );
+  if (!res.ok) return { ok: false, caption: null, permalink: null };
+  return {
+    ok: true,
+    caption: typeof res.data?.message === "string" ? res.data.message.slice(0, 1000) : null,
+    permalink: typeof res.data?.permalink_url === "string" ? res.data.permalink_url : null,
+  };
+}

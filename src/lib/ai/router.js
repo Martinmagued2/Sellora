@@ -14,17 +14,19 @@ const VALID_INTENTS = [
 
 const VALID_SENTIMENTS = ["positive", "neutral", "negative", "urgent"];
 
-// ─── Deterministic Intent & Urgency Patterns (EN + AR + FR) ───
+// ─── Deterministic Intent & Urgency Patterns (EN + AR + FRANCO + FR) ───
 const HUMAN_ESCALATION_PATTERNS = [
   /\b(speak|talk|connect|transfer)\s+(me\s+)?(to|with)\s+(a\s+)?(human|person|agent|manager|representative|someone|real\s+person)\b/i,
   /\b(human\s+agent|real\s+person|live\s+agent|customer\s+service\s+rep|supervisor)\b/i,
   /\b(lawyer|sue|legal\s+action|report\s+you|police|consumer\s+protection|scam|fraud)\b/i,
+  /\b(3ayz|3ayza|momken)\s+(akalem|akallem|atkalem)\s+(7ad|had|mowazaf|human|el\s+modeer)\b/i,
+  /\b(nasabeen|nasabin|nassab|mo7amy|7emayet\s+el\s+mostahlek)\b/i,
   /(عايز\s+(اتكلم|أكلم|اكلم)\s+(مع\s+)?(حد|موظف|بني\s+آدم|المدير|مسؤول)|كلمني\s+موظف|تحويل\s+لموظف|محامي|حماية\s+المستهلك|نصب|بلاغ)/,
   /\b(parler\s+[àa]\s+un\s+(humain|agent|responsable)|service\s+client\s+humain)\b/i,
 ];
 
 const URGENT_ANGRY_PATTERNS = [
-  /\b(furious|ridiculous|unacceptable|worst\s+service|terrible|horrible|angry|disgusting|pathetic|stolen|cheat)\b/i,
+  /\b(furious|ridiculous|unacceptable|worst\s+service|terrible|horrible|angry|disgusting|pathetic|stolen|cheat|zeft|harameya|7arameya|mahzala)\b/i,
   /(زفت|نصابين|حرامية|أسوأ\s+خدمة|كارثة|مستفز|غاضب|مهزلة)/,
   /!{3,}/,
 ];
@@ -32,32 +34,34 @@ const URGENT_ANGRY_PATTERNS = [
 const ORDER_TRACKING_PATTERNS = [
   /\bORD-[A-Z0-9-]+\b/i,
   /\b(where\s+is\s+my\s+order|track\s+(my\s+)?order|order\s+status|tracking\s+number|when\s+will\s+(my\s+)?(order|package)\s+arrive|shipping\s+status|delivery\s+status)\b/i,
+  /\b(el\s+order\s+(feen|fein|wasal\s+feen|hayewsal\s+emta)|feen\s+el\s+order|feen\s+talaby|el\s+sha7na\s+feen|hayewsal\s+imta|hayewsal\s+emta)\b/i,
   /(فين\s+(طلبي|الطلب|الأوردر|الاوردور|الشحنة)|تتبع\s+(الطلب|الشحنة|الأوردر)|حالة\s+(الطلب|الأوردر)|رقم\s+التتبع|الأوردر\s+وصل\s+فين|هيوصل\s+امتى|متى\s+يصل\s+الطلب)/,
   /\b(o[ùu]\s+est\s+ma\s+commande|suivi\s+de\s+commande|statut\s+de\s+(ma\s+)?commande)\b/i,
 ];
 
 const DELIVERY_DELAY_PATTERNS = [
-  /\b(hasn'?t\s+arrived|never\s+arrived|not\s+received|missing\s+package|lost\s+package|delayed|late\s+delivery)\b/i,
+  /\b(hasn'?t\s+arrived|never\s+arrived|not\s+received|missing\s+package|lost\s+package|delayed|late\s+delivery|met2a5ar|meta2akhar|mawasalsh|magash)\b/i,
   /(متأخر|مجاتش|مجاش|موصليش|ما\s+وصل|ضاع|الشحنة\s+مفقودة)/,
   /\b(pas\s+re[çc]u|retard|colis\s+perdu)\b/i,
 ];
 
 const SUPPORT_COMPLAINT_PATTERNS = [
-  { category: "damaged_item", regex: /\b(damaged|broken|cracked|torn|defective|faulty|leaking)\b|(تالف|مكسور|مقطوع|بايظ|عيب\s+صناعة)|(\bendommag[ée]|cass[ée]\b)/i },
-  { category: "wrong_item", regex: /\b(wrong\s+(item|product|size|color|order)|sent\s+me\s+the\s+wrong|missing\s+item)\b|(منتج\s+غلط|طلب\s+غلط|مقاس\s+غلط|لون\s+غلط|ناقص)|(mauvais\s+produit)/i },
-  { category: "refund_return", regex: /\b(refund|return\s+(policy|my|this|the|an)|exchange|money\s+back|cancel\s+(my\s+)?order)\b|(استرجاع|ارجاع|أرجع|تبديل|استبدال|فلوسي|الغي\s+الطلب|إلغاء\s+الطلب)|(remboursement|retourner|annuler\s+ma\s+commande)/i },
-  { category: "billing_issue", regex: /\b(overcharged|charged\s+twice|double\s+charge|billing\s+dispute|wrong\s+amount)\b|(اتخصم\s+مرتين|مبلغ\s+غلط|فاتورة\s+غلط)/i },
-  { category: "general_complaint", regex: /\b(complaint|issue\s+with\s+my\s+order|problem\s+with\s+my\s+order)\b|(شكوى|مشكلة\s+في\s+الطلب|مشكلة\s+في\s+الأوردر)/i },
+  { category: "damaged_item", regex: /\b(damaged|broken|cracked|torn|defective|faulty|leaking|bayez|maksoor|maksour)\b|(تالف|مكسور|مقطوع|بايظ|عيب\s+صناعة)|(\bendommag[ée]|cass[ée]\b)/i },
+  { category: "wrong_item", regex: /\b(wrong\s+(item|product|size|color|order)|sent\s+me\s+the\s+wrong|missing\s+item|order\s+ghalat|ma2as\s+ghalat|lon\s+ghalat)\b|(منتج\s+غلط|طلب\s+غلط|مقاس\s+غلط|لون\s+غلط|ناقص)|(mauvais\s+produit)/i },
+  { category: "refund_return", regex: /\b(refund|return\s+(policy|my|this|the|an)|exchange|money\s+back|cancel\s+(my\s+)?order|a3mel\s+return|arga3|esterga3|alghy\s+el\s+order|feloosy|flosy)\b|(استرجاع|ارجاع|أرجع|تبديل|استبدال|فلوسي|الغي\s+الطلب|إلغاء\s+الطلب)|(remboursement|retourner|annuler\s+ma\s+commande)/i },
+  { category: "billing_issue", regex: /\b(overcharged|charged\s+twice|double\s+charge|billing\s+dispute|wrong\s+amount|et5asam\s+maraten)\b|(اتخصم\s+مرتين|مبلغ\s+غلط|فاتورة\s+غلط)/i },
+  { category: "general_complaint", regex: /\b(complaint|issue\s+with\s+my\s+order|problem\s+with\s+my\s+order|shakwa|moshkela\s+fe\s+el\s+order)\b|(شكوى|مشكلة\s+في\s+الطلب|مشكلة\s+في\s+الأوردر)/i },
 ];
 
 const SALES_PATTERNS = [
-  /\b(what\s+(products\s+)?do\s+you\s+sell|do\s+you\s+have|show\s+me\s+(your\s+)?(products|catalog|menu)|how\s+much|price|cost|available|in\s+stock|size|color|colour|variant|coupon|promo\s*code|discount|recommend|suggest|buy|place\s+an?\s+order|i\s+want\s+to\s+order|add\s+to\s+cart|checkout)\b/i,
-  /(بكام|السعر|أسعار|عندكم\s+إيه|بتبيعوا\s+إيه|متاح|متوفر|مقاس|مقاسات|لون|ألوان|كود\s+خصم|كوبون|خصم|عايز\s+أطلب|عايزة\s+أطلب|أطلب\s+إزاي|رشحلي|اقترحلي)/,
+  /\b(what\s+(products\s+)?do\s+you\s+sell|do\s+you\s+have|show\s+me\s+(your\s+)?(products|catalog|menu|website|store)|store\s+link|website\s+link|where\s+can\s+i\s+order|how\s+much|price|cost|available|in\s+stock|size|color|colour|variant|coupon|promo\s*code|discount|recommend|suggest|buy|place\s+an?\s+order|i\s+want\s+to\s+order|add\s+to\s+cart|checkout|shipping\s+fee|instapay|vodafone\s+cash)\b/i,
+  /\b(3ayz\s+a3raf|3ayza\s+a3raf|el\s+se3r|se3r|b\s*kam|be\s*kam|bkam|bekam|feh\s+menno|fi\s+menno|fih\s+menno|colors\s+tany|alwan|ma2as|ma2asat|momken\s+a7gez|a7gez\s+wa7ed|a3mel\s+order|el\s+shipping\s+be\s*kam|el\s+tawseel\s+be\s*kam|3andoko|3andkom|el\s+website|link\s+el\s+store|motawafer|mawgood)\b/i,
+  /(بكام|السعر|أسعار|عندكم\s+إيه|بتبيعوا\s+إيه|متاح|متوفر|مقاس|مقاسات|لون|ألوان|كود\s+خصم|كوبون|خصم|عايز\s+أطلب|عايزة\s+أطلب|أطلب\s+إزاي|رشحلي|اقترحلي|لينك\s+المتجر|موقع|ويب\s*سايت|الشحن\s+بكام|انستاباي|فودافون\s+كاش)/,
   /\b(combien|prix|disponible|en\s+stock|taille|couleur|code\s+promo|commander|acheter)\b/i,
 ];
 
 const GREETING_PATTERNS = [
-  /^(hi|hello|hey|good\s+(morning|afternoon|evening)|thanks|thank\s+you|ok|okay|bye|goodbye|سلام|السلام\s+عليكم|أهلا|اهلا|مرحبا|صباح\s+الخير|مساء\s+الخير|شكرا|شكراً|تمام|ماشي|bonjour|bonsoir|salut|merci)[!.\s؟?]*$/i,
+  /^(hi|hello|hey|good\s+(morning|afternoon|evening)|thanks|thank\s+you|ok|okay|bye|goodbye|salam|ahlan|shokran|shukran|tamam|mashy|mashi|ezayak|ezayek|سلام|السلام\s+عليكم|أهلا|اهلا|مرحبا|صباح\s+الخير|مساء\s+الخير|شكرا|شكراً|تمام|ماشي|bonjour|bonsoir|salut|merci)[!.\s؟?]*$/i,
 ];
 
 /**

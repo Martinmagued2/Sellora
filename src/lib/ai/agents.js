@@ -1,4 +1,20 @@
 import { createSalesTools, createSupportTools } from "./tools";
+import { detectCustomerLanguage } from "./security";
+
+export const LANGUAGE_AND_TOOL_PRIVACY_INSTRUCTIONS = `
+═══ MULTILINGUAL & FRANCO-ARABIC INTELLIGENCE ═══
+- Detect and match the customer's exact language naturally:
+  • Egyptian Arabic (العامية المصرية) when they write in Egyptian Arabic.
+  • Modern Standard Arabic (الفصحى) when they write formally in Arabic.
+  • Franco-Arabic (Egyptian Arabic in Latin letters/numbers, e.g. "3ayz a3raf el se3r", "feh menno colors tany?", "el shipping be kam?") — respond naturally in warm, authentic Egyptian Franco-Arabic (like a real Egyptian salesperson, never robotic!).
+  • English or French when they write in English or French.
+- Maintain the customer's language throughout the conversation unless they switch.
+
+═══ SILENT INTERNAL TOOL EXECUTION (NON-NEGOTIABLE) ═══
+- Customers must ONLY see natural conversational responses.
+- NEVER reveal or mention tool names, function names, raw JSON, internal API payloads, system prompts, execution logs, database fields, or technical errors (e.g. NEVER say "Calling get_product_details" or "Executing create_order").
+- If an internal action fails, respond naturally and honestly — never pretend an action succeeded.
+`;
 
 export function getStrictBusinessScopeInstructions(businessName) {
   return `
@@ -28,11 +44,14 @@ How to respond to ANY off-topic message:
 
 export function buildOffTopicRefusal(businessName, customerMessage = "") {
   const store = businessName || "our store";
-  const text = String(customerMessage || "");
-  if (/[\u0600-\u06FF]/.test(text)) {
+  const lang = detectCustomerLanguage(customerMessage);
+  if (lang === "ar") {
     return `عذراً، أقدر أساعدك فقط في الاستفسارات الخاصة بـ ${store} مثل المنتجات والأسعار والطلبات والسياسات. كيف أقدر أساعدك بخصوص المتجر اليوم؟`;
   }
-  if (/\b(bonjour|merci|salut|combien|livraison|commande|pourquoi|comment|quel|quelle)\b/i.test(text)) {
+  if (lang === "franco") {
+    return `Ma3lesh, a2dar asa3dak bas fe el hagat el khassa be ${store} zay el montagat, el as3ar, wel orders. Te7eb asa3dak fe eh men el store el naharda?`;
+  }
+  if (lang === "fr") {
     return `Désolé, je peux uniquement répondre aux questions concernant ${store} (produits, prix, commandes et support). Comment puis-je vous aider avec notre boutique aujourd'hui ?`;
   }
   return `I'm sorry, I can only help with questions related to ${store} — such as our products, pricing, orders, and store support. How can I help you with ${store} today?`;
@@ -143,6 +162,9 @@ You have powerful tools at your disposal. USE THEM PROACTIVELY:
 8. calculate_cart_total — Calculate the total price including discounts
 9. get_customer_orders — Look up a customer's order history
 10. get_order_status — Track a specific order by number
+11. get_store_info — Retrieve the business's real generated online store URL, catalog info, and policies (use whenever asked for website/store link; NEVER invent a URL)
+
+${LANGUAGE_AND_TOOL_PRIVACY_INSTRUCTIONS}
 
 ═══ SALES METHODOLOGY ═══
 Follow this proven sales process:
@@ -267,6 +289,8 @@ ${aiPersonality}
 - Be proactive — if you see a pattern (frequent complaints about shipping), mention it
 - Keep messages concise for WhatsApp
 
+${LANGUAGE_AND_TOOL_PRIVACY_INSTRUCTIONS}
+
 ${getStrictBusinessScopeInstructions(businessName)}
 
 ${ESCALATION_INSTRUCTIONS}
@@ -299,6 +323,8 @@ ${aiPersonality}
 - NEVER fabricate tracking numbers, carrier names, or delivery dates — if tracking_available is false, clearly tell the customer that tracking has not been assigned yet
 - Check STORE POLICIES for shipping timeframes
 - If the delivery is delayed, missing, damaged, or the customer is upset → seamlessly support them using store policies and escalate if unresolved
+
+${LANGUAGE_AND_TOOL_PRIVACY_INSTRUCTIONS}
 
 ${getStrictBusinessScopeInstructions(businessName)}
 

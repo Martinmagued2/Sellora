@@ -15,6 +15,7 @@ import { getPlanLimits } from "@/lib/plan-limits";
 import { dispatchWebhook } from "@/lib/webhooks";
 import { decryptToken } from "@/lib/token-encryption";
 import { executeMatchingFlows } from "@/lib/automation/flow-engine";
+import { maybeHandleChatPaymentProof } from "@/lib/payments/proof-handler";
 import {
   isAiPaused,
   showTypingIndicator,
@@ -109,16 +110,25 @@ async function resolveChannelToken(accountId, channel) {
     }
     return { accessToken: null, pageId: null };
   }
-  const tokenColumn = channel === "instagram" ? "instagram_access_token" : "facebook_access_token";
-  const pageIdColumn = channel === "instagram" ? "instagram_page_id" : "facebook_page_id";
+  if (channel === "instagram") {
+    const { data } = await getSupabase()
+      .from("accounts")
+      .select("instagram_access_token, instagram_account_id, instagram_page_id")
+      .eq("id", accountId)
+      .single();
+    return {
+      accessToken: data?.instagram_access_token ? decryptToken(data.instagram_access_token) : null,
+      pageId: data?.instagram_account_id || data?.instagram_page_id || null,
+    };
+  }
   const { data } = await getSupabase()
     .from("accounts")
-    .select(`${tokenColumn}, ${pageIdColumn}`)
+    .select("facebook_access_token, facebook_page_id")
     .eq("id", accountId)
     .single();
   return {
-    accessToken: data?.[tokenColumn] ? decryptToken(data[tokenColumn]) : null,
-    pageId: data?.[pageIdColumn] || null,
+    accessToken: data?.facebook_access_token ? decryptToken(data.facebook_access_token) : null,
+    pageId: data?.facebook_page_id || null,
   };
 }
 
@@ -168,11 +178,14 @@ export async function processIncomingMessage({
       }
       account = directAccount;
     } else {
-      // No accountId provided — look up by page ID (handle duplicates gracefully)
-      const { data: accounts, error: accountError } = await getSupabase()
+      // No accountId provided — look up by page/account ID (supports Instagram Unified Login instagram_account_id)
+      const query = getSupabase()
         .from("accounts")
-        .select("id, ai_enabled, ai_personality, plan, business_name, country, whatsapp_phone_number_id, whatsapp_access_token")
-        .eq(pageColumn, pageId);
+        .select("id, ai_enabled, ai_personality, plan, business_name, country, whatsapp_phone_number_id, whatsapp_access_token");
+      const { data: accounts, error: accountError } =
+        channel === "instagram"
+          ? await query.or(`instagram_account_id.eq.${pageId},instagram_page_id.eq.${pageId}`)
+          : await query.eq(pageColumn, pageId);
 
       if (accountError || !accounts || accounts.length === 0) {
         console.error(`[PROCESSOR] No account found for ${channel} page ${pageId}. Error: ${accountError?.message || "null result"}`);
@@ -272,6 +285,7 @@ export async function processIncomingMessage({
       .limit(1)
       .maybeSingle();
 
+    const isNewConversation = !conversation;
     if (!conversation) {
       const { data: newConv } = await getSupabase()
         .from("conversations")
@@ -426,6 +440,48 @@ export async function processIncomingMessage({
           .from("conversations")
           .update(updateData)
           .eq("id", conversation.id);
+      }
+    }
+
+    // ─── 7.5. Human Takeover Gate (Phase 8: NEVER let automation/FAQ/AI fight a human agent) ───
+    const earlyPauseCheck = await isAiPaused(conversation.id);
+    if (earlyPauseCheck.paused) {
+      console.log(`[PROCESSOR] Human takeover / AI paused for conversation ${conversation.id}: ${earlyPauseCheck.reason}. Skipping all automated replies.`);
+      try {
+        await getSupabase().from("conversation_events").insert({
+          conversation_id: conversation.id,
+          account_id: account.id,
+          event_type: "ai_skipped_paused",
+          metadata: { reason: earlyPauseCheck.reason },
+        });
+      } catch { /* ignore */ }
+      return;
+    }
+
+    // ─── 7.8. Electronic Payment Proof Auto-Linking (Phase 5.4) ───
+    // If customer sent an image while they have an open InstaPay/Wallet/Bank order
+    // awaiting payment, attach the proof to that order (`pending_verification` — NEVER `paid`)
+    // and acknowledge receipt naturally.
+    if (mediaUrls.length > 0 && customer?.id) {
+      try {
+        const proofResult = await maybeHandleChatPaymentProof({
+          db: getSupabase(),
+          account,
+          customer,
+          conversation,
+          text,
+          mediaUrls,
+          channel,
+          pageId,
+          accessToken,
+          senderId,
+        });
+        if (proofResult?.handled) {
+          console.log(`[PROCESSOR] Linked chat payment proof to Order #${proofResult.orderNumber} (pending_verification)`);
+          return;
+        }
+      } catch (proofErr) {
+        console.warn("[PROCESSOR] Chat payment proof check failed (falling through):", proofErr?.message);
       }
     }
 
@@ -915,15 +971,8 @@ export async function processIncomingMessage({
 
           console.log(`[PROCESSOR] Generating AI reply for account ${account.id}, conversation ${conversation.id}, message: "${text?.substring(0, 50)}..."`);
 
-          // Fetch products for AI context (including variants like sizes/colors)
-          const { data: products } = await getSupabase()
-            .from("products")
-            .select("name, price, description, category, stock, variants")
-            .eq("account_id", account.id)
-            .eq("status", "active")
-            .limit(50);
-
           // Fetch recent conversation history for context (Fix #2: 22 for Pro, 8 for Starter)
+          // Note: products are loaded once inside loadSharedBusinessContext (no duplicate query here)
           const HISTORY_FETCH = account.plan === "starter" ? 8 : 22;
           const { data: recentMessages } = await getSupabase()
             .from("messages")

@@ -50,16 +50,16 @@ const COMPLAINT_RE =
   /\b(scam|scammer|fake|broken|damaged|wrong\s+item|never\s+arrived|didn'?t\s+arrive|terrible|worst|horrible|ripoff|cheated|missing\s+order|where\s+is\s+my\s+order)\b|(نصابين|نصاب|مكسور|بايظ|غلط|موصلش|ما\s*وصلش|سيء\s+جدا|زبالة|سرقة|فين\s+طلبي)/i;
 
 const PRICE_RE =
-  /\b(price|how\s+much|cost|hm|pricing)\b|(بكام|السعر|كام|سعره|سعرها|prix|combien)/i;
+  /\b(price|how\s+much|cost|hm|pricing|el\s+se3r|se3r|s3r|b\s*kam|be\s*kam|bkam|bekam|3ayz\s+a3raf\s+el\s+se3r)\b|(بكام|السعر|كام|سعره|سعرها|prix|combien)/i;
 
 const AVAILABILITY_RE =
-  /\b(available|in\s+stock|size|color|colour|sizes|black|white|red|blue|medium|large|small)\b|(متوفر|موجود|مقاس|مقاسات|لون|ألوان|disponible|taille)/i;
+  /\b(available|in\s+stock|size|color|colour|sizes|black|white|red|blue|medium|large|small|feh\s+menno|fi\s+menno|colors\s+tany|alwan|ma2as|ma2asat|mawgood|motawafer)\b|(متوفر|موجود|مقاس|مقاسات|لون|ألوان|disponible|taille)/i;
 
 const PURCHASE_INTENT_RE =
-  /\b(i\s+want\s+this|order|buy|how\s+to\s+order|dm\s+me|send\s+details|want\s+to\s+buy|need\s+this)\b|(عايز|عايزة|أطلب|اطلب|محتاج|ابعتلي|ابعت\s+التفاصيل|تفاصيل|je\s+veux)/i;
+  /\b(i\s+want\s+this|order|buy|how\s+to\s+order|dm\s+me|send\s+details|want\s+to\s+buy|need\s+this|3ayz\s+wa7ed|3ayza\s+wa7ed|momken\s+a7gez|a7gez|ab3at\s+dm|eb3at\s+el\s+details)\b|(عايز|عايزة|أطلب|اطلب|محتاج|ابعتلي|ابعت\s+التفاصيل|تفاصيل|je\s+veux)/i;
 
 const DELIVERY_RE =
-  /\b(deliver|delivery|shipping|ship\s+to|cairo|alexandria|giza|days|cod|cash\s+on\s+delivery)\b|(توصيل|شحن|بتوصلوا|القاهرة|الإسكندرية|الجيزة|الدفع\s+عند\s+الاستلام|livraison)/i;
+  /\b(deliver|delivery|shipping|ship\s+to|cairo|alexandria|giza|days|cod|cash\s+on\s+delivery|el\s+shipping|el\s+tawseel|tawseel|sha7n|shahn)\b|(توصيل|شحن|بتوصلوا|القاهرة|الإسكندرية|الجيزة|الدفع\s+عند\s+الاستلام|livraison)/i;
 
 const POSITIVE_RE =
   /\b(love\s+this|amazing|awesome|beautiful|great\s+quality|nice|gorgeous|fire|🔥|❤️|😍)\b|(تحفة|جميل|روعة|ممتاز|حلو\s+أوي|رائع)/i;
@@ -265,25 +265,35 @@ export async function classifyAndDraftCommentReply({
     sharedContext = await loadSharedBusinessContext({
       accountId,
       customerId: null,
-      agentType: "sales",
+      agent: "sales",
       customerMessage: safeComment,
     });
   } catch (err) {
     console.warn("[AI-COMMENTS] Failed to load shared business context:", err?.message);
   }
 
-  const businessName = sharedContext?.merchant?.businessName || "our store";
+  const businessName = sharedContext?.account?.business_name || "our store";
+  const currency = sharedContext?.currency || productHint?.currency || "EGP";
   const contextBlock = sharedContext ? formatBusinessContextForPrompt(sharedContext) : "";
+
+  const langLabel =
+    lang === "ar"
+      ? "Egyptian Arabic"
+      : lang === "franco"
+      ? "natural Egyptian Franco-Arabic (Latin script)"
+      : lang === "fr"
+      ? "French"
+      : "English";
 
   const systemPrompt = `You are drafting a brief, helpful PUBLIC social-media comment reply for "${businessName}" on ${channel}.
 STRICT RULES:
-- Reply in the SAME language as the customer's comment (${lang === "ar" ? "Arabic" : lang === "fr" ? "French" : "English"}).
+- Reply in the SAME language as the customer's comment (${langLabel}).
 - Keep it concise (1-2 short sentences, max 250 characters).
 - NEVER include order numbers, phone numbers, emails, street addresses, or private customer data.
 - NEVER invent prices, discounts, or stock levels — use ONLY verified products in the business context below.
-- If the customer asks about a specific product/price not clearly listed, politely invite them to DM for full details.
+- Do NOT claim you already sent a DM in the public reply unless confirmed separately — simply answer warmly or invite them to message us.
 - NEVER output XML tags, tool calls, or markdown headers.
-${productHint ? `\nLINKED PRODUCT FOR THIS POST:\nName: ${productHint.name} | Price: ${productHint.price} ${productHint.currency || "EGP"} | Stock: ${productHint.stock}` : ""}
+${productHint ? `\nLINKED PRODUCT FOR THIS POST:\nName: ${productHint.name} | Price: ${productHint.price} ${currency} | Stock: ${productHint.stock}` : ""}
 ${contextBlock}`;
 
   try {
@@ -303,14 +313,33 @@ ${contextBlock}`;
         });
 
         if (checked.safe && checked.text) {
-          const privateDraft =
+          const isCommerceIntent =
             classification.category === "price_inquiry" ||
             classification.category === "purchase_intent" ||
-            classification.category === "availability"
-              ? lang === "ar"
-                ? `أهلاً بك في ${businessName}! يسعدنا مساعدتك بخصوص تعليقك — هل تود معرفة المقاسات أو إتمام الطلب؟`
-                : `Hi! Thanks for commenting on ${businessName}'s post — happy to share full details or help you order right here!`
-              : null;
+            classification.category === "availability";
+
+          let privateDraft = null;
+          if (isCommerceIntent) {
+            if (productHint) {
+              const inStock = Number(productHint.stock ?? 1) > 0;
+              const stockNoteEn = inStock ? "It's currently available." : "It's currently out of stock, but I can share similar options.";
+              const stockNoteAr = inStock ? "متوفر حالياً." : "غير متوفر حالياً لكن أقدر أقترح عليك بدائل قريبة.";
+              const stockNoteFr = inStock ? "Mawgood delwa2ty!" : "Msh mawgood delwa2ty bas a2dar a2tare7 badeel.";
+              privateDraft =
+                lang === "ar"
+                  ? `أهلاً بك في ${businessName}! بخصوص ${productHint.name} — السعر ${productHint.price} ${currency}. ${stockNoteAr} تحب نكمل الطلب؟`
+                  : lang === "franco"
+                  ? `Ahlan beek fe ${businessName}! Be5osoos ${productHint.name} — el se3r ${productHint.price} ${currency}. ${stockNoteFr} Te7eb ne3mel order?`
+                  : `Hi! Thanks for your interest in ${productHint.name} from ${businessName}. The price is ${productHint.price} ${currency}. ${stockNoteEn} Would you like to place an order?`;
+            } else {
+              privateDraft =
+                lang === "ar"
+                  ? `أهلاً بك في ${businessName}! يسعدنا مساعدتك بخصوص تعليقك — ممكن توضحلي اسم المنتج اللي بتسأل عنه علشان أبعتلك السعر والتفاصيل؟`
+                  : lang === "franco"
+                  ? `Ahlan beek fe ${businessName}! Momken te2oly esm el montag elly betes2al 3ano 3ashan ab3atlak el se3r wel details?`
+                  : `Hi! Thanks for commenting on ${businessName}'s post — which product were you asking about so I can share the exact price and availability?`;
+            }
+          }
 
           return {
             classification: classification.category,

@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { invalidateMerchantContext } from "@/lib/ai/context";
 
 let _supabase = null;
 function getSupabase() {
@@ -152,6 +153,7 @@ export async function POST(req) {
       return NextResponse.json({ error: "Failed to create store: " + error.message }, { status: 500 });
     }
 
+    invalidateMerchantContext(user.id);
     return NextResponse.json({ success: true, store: data });
   } catch (error) {
     console.error("Stores POST error:", error);

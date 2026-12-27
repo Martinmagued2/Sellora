@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { getServiceRoleClient, getAuthUser } from "@/lib/auth-helper";
+import { invalidateMerchantContext } from "@/lib/ai/context";
 
 /**
  * PATCH /api/account
  *
- * Updates the authenticated user's account profile.
+ * Updates the authenticated user's account profile & Business Owner Control Center settings.
  * Uses the service role key to bypass RLS policies.
- * Only allows updating safe profile fields.
+ * Only allows updating safe profile & commerce control fields.
  */
 const ALLOWED_FIELDS = new Set([
   "business_name",
@@ -17,6 +18,15 @@ const ALLOWED_FIELDS = new Set([
   "currency",
   "ai_enabled",
   "ai_personality",
+  "ai_dialect",
+  "ai_confidence_threshold",
+  "business_hours",
+  "after_hours_auto_pilot",
+  "timezone",
+  "instapay_handle",
+  "wallet_number",
+  "wallet_provider",
+  "settings",
   "notify_escalations",
   "instagram_url",
   "facebook_url",
@@ -39,6 +49,28 @@ const ALLOWED_FIELDS = new Set([
   "notification_prefs",
   "logo_url",
 ]);
+
+const SENSITIVE_ACCOUNT_KEYS = [
+  "instagram_access_token",
+  "facebook_access_token",
+  "whatsapp_access_token",
+  "telegram_bot_token",
+  "shopify_access_token",
+  "totp_secret",
+  "totp_backup_codes",
+  "webhook_secret",
+];
+
+function stripSensitiveAccountFields(account) {
+  if (!account || typeof account !== "object") return account;
+  const safe = { ...account };
+  for (const key of SENSITIVE_ACCOUNT_KEYS) {
+    if (key in safe) {
+      delete safe[key];
+    }
+  }
+  return safe;
+}
 
 export async function PATCH(request) {
   try {
@@ -81,6 +113,9 @@ export async function PATCH(request) {
       );
     }
 
+    // Immediately invalidate AI shared business context cache so changes take effect right away
+    invalidateMerchantContext(user.id);
+
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[Account API] PATCH exception:", err);
@@ -122,7 +157,7 @@ export async function GET(request) {
       );
     }
 
-    return NextResponse.json({ account: data });
+    return NextResponse.json({ account: stripSensitiveAccountFields(data) });
   } catch (err) {
     console.error("[Account API] GET exception:", err);
     return NextResponse.json(

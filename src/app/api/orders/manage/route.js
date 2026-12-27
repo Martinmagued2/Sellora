@@ -4,6 +4,8 @@ import { createClient as createServerClient } from "@/lib/supabase/server";
 import { resolveEffectiveAccount } from "@/lib/team-auth";
 import { executeMatchingFlows } from "@/lib/automation/flow-engine";
 import { notify } from "@/lib/notifications";
+import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
+import { notifyCustomerOnPaymentDecision } from "@/lib/payments/proof-handler";
 
 let _admin = null;
 function admin() {
@@ -150,15 +152,9 @@ export async function POST(request) {
       }
     }
 
-    // Update customer aggregates
+    // Recompute authoritative customer aggregates (counts ONLY confirmed+ orders; idempotent)
     if (resolvedCustomerId) {
-      const { data: c } = await db.from("customers").select("total_orders, total_spent").eq("id", resolvedCustomerId).eq("account_id", acctId).maybeSingle();
-      if (c) {
-        await db.from("customers").update({
-          total_orders: (c.total_orders || 0) + 1,
-          total_spent: (Number(c.total_spent) || 0) + total,
-        }).eq("id", resolvedCustomerId).eq("account_id", acctId);
-      }
+      await recomputeCustomerOrderStats(db, acctId, resolvedCustomerId);
     }
 
     // Fire notification & flows best-effort
@@ -203,7 +199,7 @@ export async function PATCH(request) {
     const acctId = effectiveAccountId || user.id;
     const body = await request.json();
 
-    const { orderId, status, payment_status, tracking_number, shipping_carrier, notes } = body;
+    const { orderId, status, payment_status, tracking_number, shipping_carrier, notes, payment_decision } = body;
     if (!orderId) return NextResponse.json({ error: "orderId is required" }, { status: 400 });
 
     const db = admin();
@@ -219,8 +215,8 @@ export async function PATCH(request) {
     }
 
     const updates = { updated_at: new Date().toISOString() };
-    const validStatuses = ["pending", "confirmed", "shipped", "delivered", "cancelled", "returned"];
-    const validPayStatuses = ["pending", "paid", "failed", "refunded"];
+    const validStatuses = ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled", "returned"];
+    const validPayStatuses = ["pending", "awaiting_payment", "pending_verification", "paid", "failed", "refunded"];
 
     if (status && validStatuses.includes(status)) updates.status = status;
     if (payment_status && validPayStatuses.includes(payment_status)) updates.payment_status = payment_status;
@@ -228,16 +224,28 @@ export async function PATCH(request) {
     if (typeof shipping_carrier === "string") updates.shipping_carrier = shipping_carrier.trim().slice(0, 80);
     if (typeof notes === "string") updates.notes = notes.slice(0, 1000);
 
-    // Restore stock if transitioning from non-cancelled into cancelled/returned
+    // Explicit merchant approval / rejection of electronic payment proof (Phase 5.4)
+    if (payment_decision === "approve") {
+      updates.payment_status = "paid";
+      updates.payment_verified_at = new Date().toISOString();
+      if (existing.status === "pending" && !updates.status) {
+        updates.status = "confirmed";
+      }
+    } else if (payment_decision === "reject") {
+      updates.payment_status = "failed";
+    }
+
+    // Restore stock if transitioning from non-cancelled into cancelled/returned (supports both `quantity` and `qty` item keys)
     const wasRestored = ["cancelled", "returned"].includes(existing.status);
     const isNowCancelled = updates.status && ["cancelled", "returned"].includes(updates.status);
 
     if (!wasRestored && isNowCancelled && Array.isArray(existing.items)) {
       for (const item of existing.items) {
-        if (item.product_id && item.quantity > 0) {
+        const itemQty = Number(item.quantity ?? item.qty ?? 0);
+        if (item.product_id && itemQty > 0) {
           const { data: p } = await db.from("products").select("stock").eq("id", item.product_id).eq("account_id", acctId).maybeSingle();
           if (p && typeof p.stock === "number") {
-            await db.from("products").update({ stock: p.stock + Number(item.quantity) }).eq("id", item.product_id).eq("account_id", acctId);
+            await db.from("products").update({ stock: p.stock + itemQty }).eq("id", item.product_id).eq("account_id", acctId);
           }
         }
       }
@@ -253,6 +261,23 @@ export async function PATCH(request) {
 
     if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
 
+    // Recompute authoritative customer order count & spend whenever order/payment state changes
+    if (updated.customer_id && (updates.status !== undefined || updates.payment_status !== undefined)) {
+      await recomputeCustomerOrderStats(db, acctId, updated.customer_id);
+    }
+
+    // Notify customer on their messaging channel when merchant approves or rejects payment proof
+    let customerNotified = false;
+    if (payment_decision === "approve" || payment_decision === "reject") {
+      const notifyRes = await notifyCustomerOnPaymentDecision({
+        db,
+        accountId: acctId,
+        order: updated,
+        decision: payment_decision,
+      }).catch(() => ({ notified: false }));
+      customerNotified = Boolean(notifyRes?.notified);
+    }
+
     if (updates.status && updates.status !== existing.status) {
       executeMatchingFlows(acctId, {
         triggerType: "order_status_changed",
@@ -263,7 +288,12 @@ export async function PATCH(request) {
       }).catch(() => {});
     }
 
-    return NextResponse.json({ success: true, order: updated, stockRestored: !wasRestored && isNowCancelled });
+    return NextResponse.json({
+      success: true,
+      order: updated,
+      stockRestored: !wasRestored && isNowCancelled,
+      customerNotified,
+    });
   } catch (err) {
     console.error("[ORDERS-MANAGE PATCH] Error:", err.message);
     return NextResponse.json({ error: "Failed to update order" }, { status: 500 });

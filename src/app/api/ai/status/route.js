@@ -1,21 +1,33 @@
 /**
- * AI Status Endpoint — NO AUTH REQUIRED
- * 
+ * AI Status Endpoint — Authenticated or Admin-Key Protected
+ *
  * GET /api/ai/status
- * 
- * Quickly diagnose why AI might not be working:
- * - Which env vars are SET vs MISSING
- * - Which providers are in the chain
- * - Whether a test API call succeeds
- * 
- * This endpoint is intentionally public so you can check
- * AI health without logging in. It does NOT expose actual
- * API key values — only whether they are set.
+ * Optional query: ?probe=1 to execute live provider smoke tests.
+ * Never exposes API key values or key prefixes.
  */
 
+import crypto from "crypto";
+import { getAuthUser } from "@/lib/auth-helper";
 import { collectKeys, buildStreamingProviderChain, buildFullProviderChain, getProviderChainSummary } from "@/lib/ai/provider-chain";
 
-export async function GET() {
+function hasValidAdminKey(request) {
+  const expected = process.env.ADMIN_SECRET_KEY;
+  const provided = request.headers.get("x-admin-key");
+  if (!expected || !provided || provided.length !== expected.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(provided, "utf8"), Buffer.from(expected, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+export async function GET(request) {
+  const user = await getAuthUser(request);
+  if (!user && !hasValidAdminKey(request)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const runLiveProbe = new URL(request.url).searchParams.get("probe") === "1";
   const timestamp = new Date().toISOString();
   
   // ─── 1. Environment Variable Check ───
@@ -66,14 +78,14 @@ export async function GET() {
   const keySummary = {
     openrouter: {
       totalKeys: openrouterKeys.length,
-      previews: openrouterKeys.map(k => maskKey(k)),
+      configured: openrouterKeys.length > 0,
       model: process.env.OPENROUTER_MODEL || "openrouter/free",
     },
-    groq: { totalKeys: groqKeys.length, previews: groqKeys.map(k => maskKey(k)) },
-    nvidia: { totalKeys: nvidiaKeys.length, previews: nvidiaKeys.map(k => maskKey(k)) },
-    google: { totalKeys: googleKeys.length, previews: googleKeys.map(k => maskKey(k)) },
-    openai: { totalKeys: openaiKeys.length, previews: openaiKeys.map(k => maskKey(k)) },
-    vectorengine: process.env.VECTORENGINE_API_KEY ? "1 key" : "none",
+    groq: { totalKeys: groqKeys.length, configured: groqKeys.length > 0 },
+    nvidia: { totalKeys: nvidiaKeys.length, configured: nvidiaKeys.length > 0 },
+    google: { totalKeys: googleKeys.length, configured: googleKeys.length > 0 },
+    openai: { totalKeys: openaiKeys.length, configured: openaiKeys.length > 0 },
+    vectorengine: process.env.VECTORENGINE_API_KEY ? "configured" : "none",
   };
 
   // ─── 3. Provider Chain Check ───
@@ -94,9 +106,9 @@ export async function GET() {
   // ─── 4. Health Summary ───
   const healthSummary = getProviderChainSummary();
 
-  // ─── 5. Quick Groq Test (if key exists) ───
-  let groqTest = null;
-  if (groqKeys.length > 0) {
+  // ─── 5. Quick Groq Test (only when ?probe=1 is explicitly requested) ───
+  let groqTest = { status: "skipped", message: "Pass ?probe=1 to run live provider probe" };
+  if (runLiveProbe && groqKeys.length > 0) {
     try {
       const { generateText } = await import("ai");
       const { createGroq } = await import("@ai-sdk/groq");
@@ -119,13 +131,13 @@ export async function GET() {
         errorType: classifyError(err.message),
       };
     }
-  } else {
+  } else if (runLiveProbe) {
     groqTest = { status: "no_key", message: "No Groq API key found in environment" };
   }
 
-  // ─── 6. Quick Google Test (if key exists) ───
-  let googleTest = null;
-  if (googleKeys.length > 0) {
+  // ─── 6. Quick Google Test (only when ?probe=1 is explicitly requested) ───
+  let googleTest = { status: "skipped" };
+  if (runLiveProbe && googleKeys.length > 0) {
     try {
       const { generateText } = await import("ai");
       const { createGoogleGenerativeAI } = await import("@ai-sdk/google");
@@ -148,7 +160,7 @@ export async function GET() {
         errorType: classifyError(err.message),
       };
     }
-  } else {
+  } else if (runLiveProbe) {
     googleTest = { status: "no_key" };
   }
 
@@ -209,11 +221,6 @@ function boolStr(val) {
   if (!val) return "MISSING";
   if (typeof val === "string" && val.trim() === "") return "MISSING";
   return "SET";
-}
-
-function maskKey(key) {
-  if (!key || key.length < 10) return "***too_short***";
-  return key.substring(0, 6) + "..." + key.slice(-4);
 }
 
 function classifyError(msg) {

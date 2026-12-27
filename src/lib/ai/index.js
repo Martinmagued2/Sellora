@@ -9,6 +9,7 @@ import { buildSecurityRefusal, inspectAiOutput, detectCustomerLanguage } from ".
 import { escalateToHuman } from "./reply-helpers";
 import { extractCustomerMemoriesFromMessage, upsertCustomerMemory } from "./customer-memory";
 import { detectPurchaseIntent } from "./customer-rag";
+import { computeNextConversationState, persistConversationState } from "./conversation-state";
 import { recordAgentExecutionTrace, classifyAgentError } from "./observability";
 import { getZAIConfig } from "./z-ai-config";
 import { buildFullProviderChain, recordKeyFailure, recordKeySuccess, getProviderChainSummary } from "./provider-chain";
@@ -351,6 +352,10 @@ export async function generateAIReply({
         replyText = notified
           ? `تم تحويل محادثتك لفريق خدمة عملاء ${businessName} وتم إشعار الفريق بالفعل، وسيتواصل معك أحد ممثلينا في أقرب وقت.`
           : `فهمت طلبك للتواصل مع أحد ممثلي ${businessName}. تم تسجيل طلبك للمتابعة البشرية، وإذا كان الأمر عاجلاً يمكنك التواصل معنا مباشرة عبر قنوات المتجر.`;
+      } else if (lang === "franco") {
+        replyText = notified
+          ? `Tamam, 7awelt el mo7adsa le team ${businessName} w ba3atnalhom esh3ar, w 7ad men el team haytawasel ma3ak fe a2rab wa2t.`
+          : `Fehmt talabak ennak tekalem 7ad men team ${businessName}. Sagelna talabak w el team hayraga3 el mo7adsa 3ala tool.`;
       } else if (lang === "fr") {
         replyText = notified
           ? `Votre demande a été transmise à l'équipe ${businessName} qui a été notifiée et vous répondra dès que possible.`
@@ -393,8 +398,10 @@ export async function generateAIReply({
     const sharedContext = await loadSharedBusinessContext({
       accountId,
       customerId,
+      conversationId,
       agent: activeAgent,
       customerMessage,
+      conversationHistory,
     });
     const retrievalLatencyMs = Date.now() - retrievalStartedAt;
     const accountData = sharedContext.account || null;
@@ -911,6 +918,20 @@ Native function calling is unavailable for this reply, so use the structured act
       if (escalationResult?.explanation) {
         escalationReason = escalationResult.explanation;
       }
+    }
+
+    // 5.75. Persist updated conversation sales-flow state (non-blocking)
+    if (conversationId && text) {
+      const nextConvState = computeNextConversationState({
+        currentState: sharedContext?.conversationState || {},
+        customerMessage,
+        aiReply: text,
+        toolResults,
+        escalated: needsHumanAttention,
+        language: detectCustomerLanguage(customerMessage),
+        catalogProducts: sharedContext?.products || [],
+      });
+      persistConversationState(getSupabase(), accountId, conversationId, nextConvState).catch(() => {});
     }
 
     // 6. Track A/B test impression if applicable

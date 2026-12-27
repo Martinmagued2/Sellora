@@ -18,6 +18,7 @@ import { createClient } from "@supabase/supabase-js";
 import { sanitizeUntrustedData } from "./security";
 import { retrieveRelevantCustomerMemories, formatMemoriesForPrompt } from "./customer-memory";
 import { retrieveCustomerRagContext, rankPersonalizedProducts } from "./customer-rag";
+import { extractConversationState, formatConversationStateForPrompt } from "./conversation-state";
 
 const MERCHANT_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 const merchantStaticCache = new Map();
@@ -56,12 +57,10 @@ async function loadMerchantStaticData(accountId) {
   }
 
   const supabase = getSupabase();
-  const [accountRes, policiesRes, faqsRes, haggleRes] = await Promise.all([
+  const [accountRes, policiesRes, faqsRes, haggleRes, storesRes] = await Promise.all([
     supabase
       .from("accounts")
-      .select(
-        "business_name, currency, ai_name, ai_avatar, ai_personality_type, ai_custom_description, ai_formality, ai_enthusiasm, ai_verbosity, ai_empathy, ai_max_response_length, ai_auto_suggest_products, ai_escalation_keywords, ai_forbidden_topics, ai_personality, ai_dialect, scarcity_threshold, scarcity_enabled, business_hours, after_hours_auto_pilot, timezone, instapay_handle, wallet_number"
-      )
+      .select("*")
       .eq("id", accountId)
       .maybeSingle(),
     supabase
@@ -85,13 +84,30 @@ async function loadMerchantStaticData(accountId) {
         .eq("store_id", accountId)
         .maybeSingle()
     ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from("stores")
+        .select("id, name, slug, description, currency, country, is_active, settings")
+        .eq("account_id", accountId)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true })
+        .limit(5)
+    ).catch(() => ({ data: [] })),
   ]);
+
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com").replace(/\/$/, "");
+  const stores = (Array.isArray(storesRes?.data) ? storesRes.data : []).map((s) => ({
+    ...s,
+    url: s.slug ? `${appUrl}/store/${s.slug}` : null,
+  }));
 
   const data = {
     account: accountRes?.data || null,
     policies: Array.isArray(policiesRes?.data) ? policiesRes.data : [],
     faqs: Array.isArray(faqsRes?.data) ? faqsRes.data : [],
     haggle: haggleRes?.data || null,
+    stores,
+    primaryStore: stores[0] || null,
   };
 
   merchantStaticCache.set(key, {
@@ -113,8 +129,10 @@ async function loadMerchantStaticData(accountId) {
 export async function loadSharedBusinessContext({
   accountId,
   customerId = null,
+  conversationId = null,
   agent = "sales",
   customerMessage = "",
+  conversationHistory = [],
 }) {
   if (!accountId) {
     throw new Error("accountId is required to load shared business context");
@@ -124,7 +142,7 @@ export async function loadSharedBusinessContext({
   const needsCatalog = agent === "sales";
   const catalogLimit = 30; // Keep prompt compact; search_products handles larger catalogs
 
-  const [staticData, productsRes, customerRes, ordersRes, ragContext] = await Promise.all([
+  const [staticData, productsRes, customerRes, ordersRes, ragContext, conversationRes] = await Promise.all([
     loadMerchantStaticData(accountId),
     needsCatalog
       ? supabase
@@ -139,7 +157,7 @@ export async function loadSharedBusinessContext({
     customerId
       ? supabase
           .from("customers")
-          .select("id, name, total_orders, total_spent, tags, notes, last_order_at, is_returning")
+          .select("id, name, phone, address, total_orders, total_spent, tags, notes, last_order_at, is_returning")
           .eq("id", customerId)
           .eq("account_id", accountId)
           .maybeSingle()
@@ -147,7 +165,7 @@ export async function loadSharedBusinessContext({
     customerId
       ? supabase
           .from("orders")
-          .select("order_number, total, currency, status, payment_status, tracking_number, carrier, created_at, items")
+          .select("id, order_number, total, currency, status, payment_method, payment_status, tracking_number, carrier, created_at, items")
           .eq("customer_id", customerId)
           .eq("account_id", accountId)
           .order("created_at", { ascending: false })
@@ -166,14 +184,30 @@ export async function loadSharedBusinessContext({
           )
         )
       : Promise.resolve({ memories: [], historicalSnippets: [], kbChunks: [], unresolvedEscalations: [] }),
+    conversationId
+      ? Promise.resolve(
+          supabase
+            .from("conversations")
+            .select("id, status, ai_paused, tags, metadata")
+            .eq("id", conversationId)
+            .eq("account_id", accountId)
+            .maybeSingle()
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
   ]);
 
   const account = staticData.account || {};
-  const currency = account.currency || "EGP";
+  const settingsObj = account.settings && typeof account.settings === "object" ? account.settings : {};
+  const currency = account.currency || staticData.primaryStore?.currency || "EGP";
   const products = Array.isArray(productsRes?.data) ? productsRes.data : [];
   const customer = customerRes?.data || null;
   const recentOrders = Array.isArray(ordersRes?.data) ? ordersRes.data : [];
   const memories = Array.isArray(ragContext?.memories) ? ragContext.memories : [];
+  const conversationState = extractConversationState(
+    conversationRes?.data || null,
+    conversationHistory,
+    recentOrders
+  );
   const personalizedRecommendations =
     agent === "sales" && products.length > 0 && (memories.length > 0 || recentOrders.length > 0)
       ? rankPersonalizedProducts({
@@ -185,22 +219,61 @@ export async function loadSharedBusinessContext({
         }).filter((p) => p.score > 0)
       : [];
 
-  // Payment methods configured by merchant
-  const paymentMethods = ["Cash on Delivery (COD)"];
-  if (account.instapay_handle) paymentMethods.push("InstaPay");
-  if (account.wallet_number) paymentMethods.push("Vodafone Cash / Mobile Wallet");
+  // Authoritative Merchant Control Center payment & commerce configuration
+  const codEnabled = account.cod_enabled !== false && settingsObj.cod_enabled !== false;
+  const instapayHandle = account.instapay_handle || settingsObj.instapay_handle || null;
+  const instapayAccountName = account.instapay_account_name || settingsObj.instapay_account_name || null;
+  const walletNumber = account.wallet_number || settingsObj.wallet_number || null;
+  const walletProvider = account.wallet_provider || settingsObj.wallet_provider || "Vodafone Cash";
+  const paymentInstructions = account.payment_instructions || settingsObj.payment_instructions || null;
+  const paymentVerificationMode =
+    account.payment_verification_mode || settingsObj.payment_verification_mode || "human_approval";
+  const shippingFee = Number(account.shipping_fee ?? settingsObj.shipping_fee ?? 0) || 0;
+  const freeShippingThreshold =
+    Number(account.free_shipping_threshold ?? settingsObj.free_shipping_threshold ?? 0) || 0;
+  const francoEnabled = account.ai_franco_enabled !== false && settingsObj.ai_franco_enabled !== false;
+
+  const paymentMethods = [];
+  const paymentConfig = {
+    codEnabled,
+    instapayHandle,
+    instapayAccountName,
+    walletNumber,
+    walletProvider,
+    paymentInstructions,
+    paymentVerificationMode,
+    shippingFee,
+    freeShippingThreshold,
+  };
+  if (codEnabled) paymentMethods.push("Cash on Delivery (COD)");
+  if (instapayHandle) {
+    paymentMethods.push(
+      `InstaPay (Account: ${instapayHandle}${instapayAccountName ? ` — ${instapayAccountName}` : ""})`
+    );
+  }
+  if (walletNumber) {
+    paymentMethods.push(`${walletProvider} (Wallet: ${walletNumber})`);
+  }
+  if (paymentMethods.length === 0) {
+    paymentMethods.push("Contact store team for payment instructions");
+  }
 
   return {
     accountId,
     account,
     currency,
     paymentMethods,
+    paymentConfig,
+    francoEnabled,
+    stores: staticData.stores || [],
+    primaryStore: staticData.primaryStore || null,
     products,
     policies: staticData.policies,
     faqs: staticData.faqs,
     haggle: staticData.haggle,
     customer,
     recentOrders,
+    conversationState,
     memories,
     historicalSnippets: ragContext?.historicalSnippets || [],
     kbChunks: ragContext?.kbChunks || [],
@@ -224,10 +297,30 @@ export function formatBusinessContextForPrompt(ctx, { agent = "sales" } = {}) {
   const parts = [];
   const currency = ctx.currency || "EGP";
 
-  // 1. Store payment methods
-  parts.push(
-    `\n\n═══ STORE PAYMENT METHODS ═══\nAccepted payment methods: ${ctx.paymentMethods.join(", ")}. Do not offer payment methods not listed here.`
-  );
+  // 1. Storefront URL, Payment Methods & Shipping Rules (Owner Control Center)
+  if (ctx.primaryStore?.url) {
+    parts.push(
+      `\n\n═══ GENERATED ONLINE STOREFRONT (REAL — NEVER INVENT URLS) ═══\nStore Name: ${sanitizeUntrustedData(ctx.primaryStore.name, 80)}\nStore URL: ${ctx.primaryStore.url}${ctx.primaryStore.description ? `\nStore Description: ${sanitizeUntrustedData(ctx.primaryStore.description, 220)}` : ""}\nWhen a customer asks for your website, store link, or full product catalog, share this exact Store URL.`
+    );
+  }
+
+  let payBlock = `\n\n═══ STORE PAYMENT METHODS & SHIPPING RULES ═══\nAccepted payment methods: ${ctx.paymentMethods.join(" | ")}. NEVER offer payment methods not listed here.`;
+  if (ctx.paymentConfig?.codEnabled === false) {
+    payBlock += `\n• Cash on Delivery (COD) is DISABLED for this store — do NOT offer COD.`;
+  }
+  if (ctx.paymentConfig?.paymentInstructions) {
+    payBlock += `\n• Additional Payment Instructions: ${sanitizeUntrustedData(ctx.paymentConfig.paymentInstructions, 250)}`;
+  }
+  payBlock += `\n• Electronic Payment Verification Policy: Payment proofs/screenshots ALWAYS require verification before marking an order as paid — NEVER tell a customer their electronic transfer is paid solely because they sent an image.`;
+  if (ctx.paymentConfig?.shippingFee > 0) {
+    payBlock += `\n• Standard Shipping Fee: ${ctx.paymentConfig.shippingFee} ${currency}${ctx.paymentConfig.freeShippingThreshold > 0 ? ` (Free shipping on orders >= ${ctx.paymentConfig.freeShippingThreshold} ${currency})` : ""}.`;
+  }
+  parts.push(payBlock);
+
+  // 1b. Persistent Conversation State Machine
+  if (ctx.conversationState) {
+    parts.push(formatConversationStateForPrompt(ctx.conversationState));
+  }
 
   // 2. Compact product catalog (Sales agent only; Support/Order Tracker use tools when needed)
   if (agent === "sales") {

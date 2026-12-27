@@ -4,12 +4,13 @@ import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Settings, User, MessageCircle, Bot, Bell, Globe, Shield, Smartphone,
-  Save, Check, Loader2, Webhook, UsersRound, Lock, HelpCircle, Clock, Zap,
+  Save, Check, Loader2, Webhook, UsersRound, Lock, HelpCircle, Clock, Zap, SlidersHorizontal,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { SAFE_ACCOUNT_FIELDS } from "@/lib/safe-fields";
 
 import ProfileTab from "./ProfileTab";
+import CommerceControlsTab from "./CommerceControlsTab";
 import ChannelsTab from "./ChannelsTab";
 import AutoRepliesTab from "./AutoRepliesTab";
 import PoliciesTab from "./PoliciesTab";
@@ -23,6 +24,7 @@ import SecurityTab from "./SecurityTab";
 
 const tabs = [
   { key: "profile", label: "Business Profile", icon: User },
+  { key: "commerce", label: "Commerce & AI Controls", icon: SlidersHorizontal },
   { key: "channels", label: "Connected Channels", icon: Smartphone },
   { key: "autoreplies", label: "Keyword Rules", icon: Bot },
   { key: "policies", label: "Business Policies", icon: Shield },
@@ -309,7 +311,7 @@ function SettingsContent() {
   const handleSave = async () => {
     setSaving(true);
 
-    // Fields to save
+    // Fields to save (persisted via PATCH /api/account so validation & AI cache invalidation always run)
     const fields = {
       business_name: account.business_name,
       business_description: account.business_description,
@@ -319,6 +321,9 @@ function SettingsContent() {
       currency: account.currency,
       ai_enabled: account.ai_enabled,
       ai_personality: account.ai_personality,
+      ai_dialect: account.ai_dialect,
+      ai_confidence_threshold: account.ai_confidence_threshold,
+      after_hours_auto_pilot: account.after_hours_auto_pilot,
       notify_escalations: account.notify_escalations !== false,
       instagram_url: account.instagram_url,
       facebook_url: account.facebook_url,
@@ -333,30 +338,13 @@ function SettingsContent() {
       auto_follow_up_enabled: account.auto_follow_up_enabled,
       notification_prefs: account.notification_prefs,
       logo_url: account.logo_url,
+      instapay_handle: account.instapay_handle,
+      wallet_number: account.wallet_number,
+      wallet_provider: account.wallet_provider,
+      settings: account.settings,
     };
 
     try {
-      // ── Method 1: Direct client-side update (original method, works with RLS policies) ──
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { error: clientError } = await supabase
-          .from("accounts")
-          .update(fields)
-          .eq("id", user.id);
-
-        if (!clientError) {
-          // Client-side update succeeded
-          setSaved(true);
-          setTimeout(() => setSaved(false), 2000);
-          setSaving(false);
-          return;
-        }
-
-        // Client-side failed (likely RLS blocking) — fall through to server API
-        console.warn("[Settings] Client-side save failed, falling back to server API:", clientError.message);
-      }
-
-      // ── Method 2: Server-side API route (bypasses RLS with service role key) ──
       const { data: { session } } = await supabase.auth.getSession();
       const headers = { "Content-Type": "application/json" };
       if (session?.access_token) {
@@ -373,6 +361,9 @@ function SettingsContent() {
         alert("Save failed: " + (data.error || "Unknown error"));
         setSaving(false);
         return;
+      }
+      if (data?.account) {
+        setAccount((prev) => ({ ...prev, ...data.account }));
       }
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -445,6 +436,7 @@ function SettingsContent() {
         {/* Settings Content */}
         <div>
           {activeTab === "profile" && <ProfileTab {...tabProps} />}
+          {activeTab === "commerce" && <CommerceControlsTab {...tabProps} />}
           {activeTab === "channels" && <ChannelsTab {...tabProps} />}
           {activeTab === "autoreplies" && <AutoRepliesTab {...tabProps} />}
           {activeTab === "policies" && <PoliciesTab {...tabProps} />}

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { ShoppingBag, Search, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star, Plus, RotateCcw } from "lucide-react";
+import { ShoppingBag, Search, Eye, X, Package, MapPin, CreditCard, StickyNote, Link2, Loader2, Truck, Star, Plus, RotateCcw, CheckCircle2, XCircle, AlertTriangle, FileImage } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentStore } from "@/lib/store-context";
 import { useEffectiveAccount } from "@/lib/account-context";
@@ -66,16 +66,27 @@ export default function OrdersPage() {
       .eq("account_id", accId)
       .order("created_at", { ascending: false });
 
-    if (filter !== "all") query = query.eq("status", filter);
+    if (filter === "pending_verification") {
+      query = query.eq("payment_status", "pending_verification");
+    } else if (filter !== "all") {
+      query = query.eq("status", filter);
+    }
     if (search) query = query.ilike("order_number", `%${search}%`);
     if (currentStoreId) query = query.or(`store_id.eq.${currentStoreId},store_id.is.null`);
 
     const { data, error } = await query;
     if (!error) setOrders(data || []);
     setLoading(false);
-  }, [filter, search, currentStoreId, effectiveAccountId]);
+  }, [filter, search, currentStoreId, effectiveAccountId, supabase]);
 
-  useEffect(() => { fetchOrders(); }, [fetchOrders]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      await Promise.resolve();
+      if (!cancelled) await fetchOrders();
+    })();
+    return () => { cancelled = true; };
+  }, [fetchOrders]);
 
   const updateStatus = async (id, newStatus) => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -247,9 +258,18 @@ export default function OrdersPage() {
 
       <div className="filter-bar">
         <div className="filter-tabs">
-          {["all", "pending", "confirmed", "processing", "shipped", "delivered", "cancelled"].map((f) => (
-            <button key={f} className={`filter-tab ${filter === f ? "active" : ""}`} onClick={() => setFilter(f)}>
-              {f.charAt(0).toUpperCase() + f.slice(1)}
+          {[
+            { key: "all", label: "All" },
+            { key: "pending_verification", label: "Awaiting Verification" },
+            { key: "pending", label: "Pending" },
+            { key: "confirmed", label: "Confirmed" },
+            { key: "processing", label: "Processing" },
+            { key: "shipped", label: "Shipped" },
+            { key: "delivered", label: "Delivered" },
+            { key: "cancelled", label: "Cancelled" },
+          ].map((f) => (
+            <button key={f.key} className={`filter-tab ${filter === f.key ? "active" : ""}`} onClick={() => setFilter(f.key)}>
+              {f.label}
             </button>
           ))}
         </div>
@@ -281,7 +301,36 @@ export default function OrdersPage() {
               <tbody>
                 {orders.map((order) => (
                   <tr key={order.id}>
-                    <td style={{ fontWeight: 600, color: "var(--accent-primary-light)" }}>{order.order_number}</td>
+                    <td style={{ fontWeight: 600, color: "var(--accent-primary-light)" }}>
+                      <div>{order.order_number}</div>
+                      {order.payment_status === "pending_verification" && (
+                        <button
+                          type="button"
+                          onClick={() => { setViewOrder(order); setTrackingDraft(order.tracking_number || ""); }}
+                          style={{
+                            marginTop: 4,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            padding: "2px 7px",
+                            borderRadius: 999,
+                            cursor: "pointer",
+                            border: order.payment_ocr_result?.duplicate_reference_detected
+                              ? "1px solid rgba(239,68,68,0.45)"
+                              : "1px solid rgba(245,158,11,0.45)",
+                            background: order.payment_ocr_result?.duplicate_reference_detected
+                              ? "rgba(239,68,68,0.14)"
+                              : "rgba(245,158,11,0.14)",
+                            color: order.payment_ocr_result?.duplicate_reference_detected ? "#f87171" : "#fbbf24",
+                          }}
+                        >
+                          <AlertTriangle size={10} />
+                          {order.payment_ocr_result?.duplicate_reference_detected ? "Duplicate Ref" : "Verify Proof"}
+                        </button>
+                      )}
+                    </td>
                     <td>
                       <div style={{ fontWeight: 500 }}>{order.customer?.name || "Unknown"}</div>
                       <div style={{ fontSize: "var(--font-size-xs)", color: "var(--text-tertiary)" }}>{order.customer?.phone}</div>
@@ -422,6 +471,156 @@ export default function OrdersPage() {
                   <div style={{ fontSize: "var(--font-size-sm)", color: "var(--text-secondary)" }}>{viewOrder.notes}</div>
                 </div>
               )}
+              {/* Payment Proof Review (InstaPay / Mobile Wallet / Bank Transfer) */}
+              {(viewOrder.payment_screenshot_url || viewOrder.payment_ocr_result || viewOrder.payment_status === "pending_verification") && (
+                <div
+                  style={{
+                    background: "var(--bg-glass)",
+                    padding: "var(--space-md)",
+                    borderRadius: "var(--radius-md)",
+                    marginTop: "var(--space-md)",
+                    border: viewOrder.payment_ocr_result?.duplicate_reference_detected
+                      ? "1px solid rgba(239,68,68,0.5)"
+                      : viewOrder.payment_status === "pending_verification"
+                      ? "1px solid rgba(245,158,11,0.45)"
+                      : "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.8, display: "flex", alignItems: "center", gap: 6 }}>
+                      <FileImage size={13} /> Payment Proof Review
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        background:
+                          viewOrder.payment_status === "paid"
+                            ? "rgba(34,197,94,0.15)"
+                            : viewOrder.payment_status === "failed"
+                            ? "rgba(239,68,68,0.15)"
+                            : "rgba(245,158,11,0.15)",
+                        color:
+                          viewOrder.payment_status === "paid"
+                            ? "#4ade80"
+                            : viewOrder.payment_status === "failed"
+                            ? "#f87171"
+                            : "#fbbf24",
+                      }}
+                    >
+                      {String(viewOrder.payment_status || "pending_verification").replace(/_/g, " ")}
+                    </span>
+                  </div>
+
+                  {viewOrder.payment_ocr_result?.duplicate_reference_detected && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        padding: "8px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        background: "rgba(239,68,68,0.14)",
+                        border: "1px solid rgba(239,68,68,0.4)",
+                        color: "#fca5a5",
+                        fontSize: 12,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <div>
+                        <strong>Duplicate transaction reference detected!</strong> Ref{" "}
+                        <code>{viewOrder.payment_ocr_result.transaction_ref}</code> was already used on Order{" "}
+                        <strong>#{viewOrder.payment_ocr_result.duplicate_order_number || "previous"}</strong>. Verify your bank/wallet balance before approving.
+                      </div>
+                    </div>
+                  )}
+
+                  {viewOrder.payment_screenshot_url && (
+                    <a
+                      href={viewOrder.payment_screenshot_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ display: "block", marginBottom: 10 }}
+                    >
+                      <img
+                        src={viewOrder.payment_screenshot_url}
+                        alt="Customer payment proof"
+                        style={{
+                          width: "100%",
+                          maxHeight: 220,
+                          objectFit: "contain",
+                          borderRadius: "var(--radius-sm)",
+                          background: "rgba(0,0,0,0.35)",
+                          border: "1px solid var(--border-subtle)",
+                        }}
+                      />
+                    </a>
+                  )}
+
+                  {viewOrder.payment_ocr_result && (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12, marginBottom: 10 }}>
+                      <div>
+                        <span style={{ color: "var(--text-tertiary)" }}>Ref: </span>
+                        <strong>{viewOrder.payment_ocr_result.transaction_ref || "Not extracted"}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: "var(--text-tertiary)" }}>Extracted Amount: </span>
+                        <strong>
+                          {viewOrder.payment_ocr_result.amount ?? "—"} {viewOrder.currency}
+                        </strong>
+                      </div>
+                      <div>
+                        <span style={{ color: "var(--text-tertiary)" }}>Amount Match: </span>
+                        <strong style={{ color: viewOrder.payment_ocr_result.amount_match ? "#4ade80" : "#fbbf24" }}>
+                          {viewOrder.payment_ocr_result.amount_match ? "Matches Order Total" : "Needs Manual Check"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span style={{ color: "var(--text-tertiary)" }}>Provider: </span>
+                        <strong>{viewOrder.payment_ocr_result.payment_method || viewOrder.payment_method || "—"}</strong>
+                      </div>
+                    </div>
+                  )}
+
+                  {viewOrder.payment_status !== "paid" && (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={updatingOrder}
+                        onClick={() =>
+                          patchOrder(
+                            viewOrder.id,
+                            { payment_decision: "approve" },
+                            "Payment approved, order confirmed & customer notified"
+                          )
+                        }
+                      >
+                        <CheckCircle2 size={14} /> Approve Payment &amp; Confirm
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ color: "#f87171", borderColor: "rgba(239,68,68,0.35)" }}
+                        disabled={updatingOrder}
+                        onClick={() =>
+                          patchOrder(
+                            viewOrder.id,
+                            { payment_decision: "reject" },
+                            "Payment proof rejected & customer notified"
+                          )
+                        }
+                      >
+                        <XCircle size={14} /> Reject Proof
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Payment & Tracking Management */}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-md)", marginTop: "var(--space-md)" }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -433,6 +632,8 @@ export default function OrdersPage() {
                     onChange={(e) => patchOrder(viewOrder.id, { payment_status: e.target.value }, "Payment status updated")}
                   >
                     <option value="pending">Pending</option>
+                    <option value="awaiting_payment">Awaiting Payment</option>
+                    <option value="pending_verification">Pending Verification</option>
                     <option value="paid">Paid</option>
                     <option value="failed">Failed</option>
                     <option value="refunded">Refunded</option>

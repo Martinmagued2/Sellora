@@ -19,6 +19,8 @@ import { createClient } from "@supabase/supabase-js";
 import {
   getFacebookComment,
   getInstagramComment,
+  getInstagramMediaCaption,
+  getFacebookPostCaption,
   replyToFacebookComment,
   replyToInstagramComment,
   sendFacebookPrivateReply,
@@ -28,6 +30,8 @@ import {
   getPrivateReplyLeaseSeconds,
 } from "./meta-comments";
 import { classifyAndDraftCommentReply, MANDATORY_ESCALATION_CATEGORIES } from "@/lib/ai/comments";
+import { persistConversationState } from "@/lib/ai/conversation-state";
+import { detectCustomerLanguage } from "@/lib/ai/security";
 import { notify } from "@/lib/notifications";
 
 let _supabase = null;
@@ -373,6 +377,29 @@ export async function processIncomingComment({
     return { status: "duplicate_add_ignored", commentId };
   }
 
+  // Best-effort post/media caption lookup so comment-to-product resolution matches real posts
+  let postCaption = event.postCaption ? String(event.postCaption).slice(0, 1000) : null;
+  let postPermalink = event.postPermalink || null;
+  if (!postCaption && accessToken) {
+    try {
+      if (channel === "instagram" && event.mediaId) {
+        const mediaInfo = await getInstagramMediaCaption({ mediaId: event.mediaId, accessToken });
+        if (mediaInfo.ok) {
+          postCaption = mediaInfo.caption;
+          postPermalink = mediaInfo.permalink || postPermalink;
+        }
+      } else if (channel === "facebook" && event.postId) {
+        const postInfo = await getFacebookPostCaption({ postId: event.postId, accessToken });
+        if (postInfo.ok) {
+          postCaption = postInfo.caption;
+          postPermalink = postInfo.permalink || postPermalink;
+        }
+      }
+    } catch {
+      // Best-effort only — never block comment ingestion
+    }
+  }
+
   // Insert new comment row (non-resurrecting: ignoreDuplicates protects concurrent tombstone)
   const insertPayload = {
     account_id: accountId,
@@ -396,7 +423,11 @@ export async function processIncomingComment({
     private_reply_state: "not_sent",
     automation_status: "none",
     comment_created_at: event.commentCreatedAt || new Date().toISOString(),
-    metadata: { source: event.source || "comments" },
+    metadata: {
+      source: event.source || "comments",
+      ...(postCaption ? { post_caption: postCaption } : {}),
+      ...(postPermalink ? { post_permalink: postPermalink } : {}),
+    },
     retention_expires_at: addDaysIso(DEFAULT_RETENTION_DAYS),
   };
 
@@ -425,6 +456,170 @@ export async function processIncomingComment({
 }
 
 /**
+ * Multi-signal product-to-post resolver (Phase 4.1).
+ * 1. Explicit automation rule product link (`matchingRule.products`)
+ * 2. Explicit `comment.metadata.product_id`
+ * 3. Active catalog match against post caption (`comment.metadata.post_caption`) or comment text
+ * Returns `null` when product cannot be identified confidently (AI must ask rather than invent price).
+ */
+export async function resolveProductForComment(db, accountId, comment, matchingRule = null) {
+  if (matchingRule?.products?.id) {
+    return matchingRule.products;
+  }
+
+  try {
+    const metaProductId = comment?.metadata?.product_id || null;
+    if (metaProductId) {
+      const { data: linked } = await db
+        .from("products")
+        .select("id, name, price, stock, variants, status")
+        .eq("id", metaProductId)
+        .eq("account_id", accountId)
+        .eq("status", "active")
+        .maybeSingle();
+      if (linked) return linked;
+    }
+
+    const searchSurface = `${comment?.metadata?.post_caption || ""} ${comment?.text || ""}`.trim().toLowerCase();
+    if (searchSurface.length >= 3) {
+      const { data: products } = await db
+        .from("products")
+        .select("id, name, price, stock, variants, category")
+        .eq("account_id", accountId)
+        .eq("status", "active")
+        .neq("hidden_from_ai", true)
+        .limit(50);
+
+      let best = null;
+      let bestScore = 0;
+      for (const p of products || []) {
+        const nameLower = String(p.name || "").trim().toLowerCase();
+        if (nameLower.length < 3) continue;
+        let score = 0;
+        if (searchSurface.includes(nameLower)) {
+          score = 100 + nameLower.length;
+        } else {
+          const tokens = nameLower.split(/\s+/).filter((t) => t.length >= 4);
+          const matchedTokens = tokens.filter((t) => searchSurface.includes(t));
+          if (tokens.length > 0 && matchedTokens.length === tokens.length) {
+            score = 60 + matchedTokens.length * 10;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      if (best && bestScore >= 60) return best;
+    }
+  } catch (err) {
+    console.warn("[COMMENT-PROCESSOR] Product-to-post resolution warning:", err?.message);
+  }
+
+  return null;
+}
+
+/**
+ * Record a confirmed Private Reply DM into the customer's unified conversation thread
+ * and persist `dm_sent` + product/price context so follow-up DMs continue seamlessly.
+ */
+async function recordPrivateReplyInConversation({ db, accountId, comment, message, messageId, productHint }) {
+  try {
+    const authorId = comment.external_author_id;
+    if (!authorId) return null;
+
+    let { data: customer } = await db
+      .from("customers")
+      .select("id, name")
+      .eq("account_id", accountId)
+      .eq("platform_id", authorId)
+      .maybeSingle();
+
+    if (!customer) {
+      const { data: created } = await db
+        .from("customers")
+        .insert({
+          account_id: accountId,
+          name: comment.author_name || comment.author_username || "Customer",
+          platform_id: authorId,
+          platform: comment.channel,
+          channel: comment.channel,
+          first_seen_at: new Date().toISOString(),
+          is_returning: false,
+        })
+        .select("id, name")
+        .single();
+      customer = created;
+    }
+    if (!customer?.id) return null;
+
+    let { data: conv } = await db
+      .from("conversations")
+      .select("id, tags, metadata")
+      .eq("account_id", accountId)
+      .eq("customer_id", customer.id)
+      .eq("channel", comment.channel)
+      .in("status", ["new", "open", "in_progress", "waiting_customer", "needs_attention", "escalated"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!conv) {
+      const { data: createdConv } = await db
+        .from("conversations")
+        .insert({
+          account_id: accountId,
+          customer_id: customer.id,
+          channel: comment.channel,
+          status: "in_progress",
+          platform_thread_id: authorId,
+          last_message_at: new Date().toISOString(),
+        })
+        .select("id, tags, metadata")
+        .single();
+      conv = createdConv;
+    }
+    if (!conv?.id) return null;
+
+    await db.from("messages").insert({
+      conversation_id: conv.id,
+      account_id: accountId,
+      direction: "outgoing",
+      content: message,
+      type: "text",
+      platform_message_id: messageId || null,
+      is_ai: true,
+      delivery_status: "delivered",
+    });
+
+    const quotedPrices = {};
+    const discussedProducts = [];
+    if (productHint?.name) {
+      discussedProducts.push(productHint.name);
+      if (productHint.price !== undefined && productHint.price !== null) {
+        quotedPrices[productHint.name] = productHint.price;
+      }
+    }
+
+    await persistConversationState(db, accountId, conv.id, {
+      stage: "dm_sent",
+      discussed_products: discussedProducts,
+      quoted_prices: quotedPrices,
+      dm_sent: true,
+      collected_fields: {},
+      preferred_language: detectCustomerLanguage(comment.text || ""),
+      active_order_id: null,
+      updated_at: new Date().toISOString(),
+    });
+
+    return conv.id;
+  } catch (err) {
+    console.warn("[COMMENT-PROCESSOR] Failed to link private DM to conversation:", err?.message);
+    return null;
+  }
+}
+
+/**
  * Run AI classification + draft + merchant automation rule evaluation.
  * Automation is strictly disabled by default; mandatory escalations NEVER auto-reply.
  */
@@ -439,7 +634,7 @@ async function evaluateCommentAIAndAutomation({ db, accountId, comment, accessTo
       .in("channel", ["all", comment.channel]);
 
     const matchingRule = findMatchingRule(rules || [], comment);
-    const productHint = matchingRule?.products || null;
+    const productHint = await resolveProductForComment(db, accountId, comment, matchingRule);
 
     const ai = await classifyAndDraftCommentReply({
       accountId,
@@ -505,11 +700,59 @@ async function evaluateCommentAIAndAutomation({ db, accountId, comment, accessTo
       accessToken &&
       ai.replyConfidence >= minReplyConf
     ) {
-      // Public auto-reply
+      // Phase 4.2 & 4.3: Attempt Private DM FIRST so we NEVER falsely claim "sent you a DM" if delivery fails!
+      let privateDmConfirmed = false;
+      if (matchingRule.private_reply_enabled) {
+        const privateText = matchingRule.use_ai_reply
+          ? ai.suggestedPrivateReply || matchingRule.private_reply_template
+          : matchingRule.private_reply_template;
+
+        if (privateText && privateText.trim()) {
+          const elig =
+            comment.channel === "facebook"
+              ? checkFacebookPrivateReplyEligibility(comment, { hasAccessToken: true })
+              : checkInstagramPrivateReplyEligibility(comment, { hasAccessToken: true });
+
+          if (elig.eligible) {
+            const dmRes = await executePrivateReplyWithLease({
+              dbClient: db,
+              accountId,
+              comment,
+              message: privateText.trim(),
+              accessToken,
+            });
+            if (dmRes?.ok) {
+              privateDmConfirmed = true;
+              await recordPrivateReplyInConversation({
+                db,
+                accountId,
+                comment,
+                message: privateText.trim(),
+                messageId: dmRes.messageId,
+                productHint,
+              });
+            }
+          }
+        }
+      }
+
+      // Public auto-reply (honest about DM delivery!)
       if (matchingRule.public_reply_enabled) {
-        const publicText = matchingRule.use_ai_reply
+        let publicText = matchingRule.use_ai_reply
           ? ai.suggestedPublicReply
           : matchingRule.public_reply_template;
+
+        // Guard: NEVER claim we sent a DM unless Meta API actually confirmed delivery!
+        const claimsDmSent = /\b(sent\s+you\s+a\s+dm|messaged\s+you|check\s+your\s+(inbox|dm|dms))\b|(بعتنالك\s+رسالة|شوف\s+الخاص|ba3atnalak\s+dm)/i;
+        if (publicText && claimsDmSent.test(publicText) && !privateDmConfirmed) {
+          const lang = detectCustomerLanguage(comment.text || "");
+          publicText =
+            lang === "ar"
+              ? "أهلاً بك! تقدر تبعتلنا رسالة خاصة وهنبعتلك كل التفاصيل والسعر فوراً."
+              : lang === "franco"
+              ? "Ahlan beek! Ab3atlana DM w hanb3atlak el se3r wel details 3ala tool."
+              : "Thanks for reaching out! Please send us a quick DM and we'll share the full details right away.";
+        }
 
         if (publicText && publicText.trim()) {
           const targetId =
@@ -557,30 +800,6 @@ async function evaluateCommentAIAndAutomation({ db, accountId, comment, accessTo
               })
               .eq("id", comment.id)
               .eq("account_id", accountId);
-          }
-        }
-      }
-
-      // Optional Private Auto-Reply (strictly guarded by eligibility + atomic claim)
-      if (matchingRule.private_reply_enabled) {
-        const privateText = matchingRule.use_ai_reply
-          ? ai.suggestedPrivateReply || matchingRule.private_reply_template
-          : matchingRule.private_reply_template;
-
-        if (privateText && privateText.trim()) {
-          const elig =
-            comment.channel === "facebook"
-              ? checkFacebookPrivateReplyEligibility(comment, { hasAccessToken: true })
-              : checkInstagramPrivateReplyEligibility(comment, { hasAccessToken: true });
-
-          if (elig.eligible) {
-            await executePrivateReplyWithLease({
-              dbClient: db,
-              accountId,
-              comment,
-              message: privateText.trim(),
-              accessToken,
-            });
           }
         }
       }

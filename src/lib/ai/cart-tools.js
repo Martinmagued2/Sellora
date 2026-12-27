@@ -17,6 +17,8 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
+import { upsertCustomerMemory, retrieveRelevantCustomerMemories } from "./customer-memory";
+import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
 
 let _supabase = null;
 function getSupabase() {
@@ -33,6 +35,52 @@ function recomputeTotals(items, discount = 0) {
   const subtotal = items.reduce((sum, i) => sum + Number(i.price) * i.qty, 0);
   const total = Math.max(0, subtotal - discount);
   return { subtotal, discount, total };
+}
+
+const calculateCartTotals = recomputeTotals;
+
+async function getOrCreateCart(accountId, customerId, conversationId) {
+  const supabase = getSupabase();
+  let cart = null;
+  if (conversationId) {
+    const { data } = await supabase
+      .from("carts")
+      .select("*")
+      .eq("account_id", accountId)
+      .eq("conversation_id", conversationId)
+      .eq("status", "open")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    cart = data;
+  }
+  if (!cart && customerId) {
+    const { data } = await supabase
+      .from("carts")
+      .select("*")
+      .eq("account_id", accountId)
+      .eq("customer_id", customerId)
+      .eq("status", "open")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    cart = data;
+  }
+  if (!cart) {
+    const insertPayload = {
+      account_id: accountId,
+      status: "open",
+      items: [],
+      subtotal: 0,
+      discount: 0,
+      total: 0,
+    };
+    if (conversationId) insertPayload.conversation_id = conversationId;
+    if (customerId) insertPayload.customer_id = customerId;
+    const { data: created, error } = await supabase.from("carts").insert(insertPayload).select("*").single();
+    return { cart: created || null, error };
+  }
+  return { cart, error: null };
 }
 
 async function persistCart(cart) {
@@ -339,15 +387,19 @@ export const createCartTools = (accountId, customerId, conversationId = null) =>
 
     checkout_cart: tool({
       description:
-        "Convert the customer's cart into a finalized order. ONLY call this AFTER the customer has explicitly confirmed they want to place the order and reviewed the total. " +
-        "This decrements inventory and creates an order record. The order will be in 'pending' status until payment is confirmed.",
+        "Convert the customer's cart into a finalized order. ONLY call this AFTER the customer has explicitly confirmed they want to place the order and reviewed the total (must pass confirmed: true). " +
+        "This decrements inventory and creates an order record.",
       inputSchema: z.object({
-        shipping_address: z.string().optional().describe("Customer's shipping address if provided"),
+        confirmed: z.boolean().describe("MUST be true ONLY after explicit customer confirmation"),
+        shipping_address: z.string().min(5).describe("Customer's verified delivery address"),
         notes: z.string().optional().describe("Optional order notes"),
-        payment_method: z.string().optional().describe("Payment method (e.g. 'cod', 'card', 'vodafone_cash')"),
+        payment_method: z.enum(["cod", "instapay", "vodafone_cash"]).optional().describe("Payment method"),
       }),
-      execute: async ({ shipping_address, notes, payment_method }) => {
+      execute: async ({ confirmed, shipping_address, notes, payment_method }) => {
         try {
+          if (confirmed !== true) {
+            return { success: false, requires_confirmation: true, error: "Customer must explicitly confirm the order summary first." };
+          }
           const supabase = getSupabase();
           if (!conversationId) return { success: false, error: "No active cart" };
 
@@ -364,6 +416,8 @@ export const createCartTools = (accountId, customerId, conversationId = null) =>
             return { success: false, error: "Cart is empty" };
           }
 
+          const pm = payment_method || "cod";
+          const isElectronic = ["instapay", "vodafone_cash"].includes(pm);
           const orderNumber = `ORD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
           const { data: order, error: orderErr } = await supabase
@@ -377,12 +431,12 @@ export const createCartTools = (accountId, customerId, conversationId = null) =>
               shipping_cost: 0,
               total: cart.total,
               currency: cart.currency || "EGP",
-              status: "pending",
-              channel: "whatsapp",
-              payment_method: payment_method || null,
-              payment_status: "unpaid",
-              shipping_address: shipping_address || null,
+              status: isElectronic ? "pending" : "confirmed",
+              payment_method: pm,
+              payment_status: isElectronic ? "awaiting_payment" : "pending",
+              shipping_address: shipping_address.trim(),
               notes: notes || null,
+              source: "ai_agent",
             })
             .select("*")
             .single();
@@ -400,29 +454,39 @@ export const createCartTools = (accountId, customerId, conversationId = null) =>
               converted_order_id: order.id,
               updated_at: new Date().toISOString(),
             })
-            .eq("id", cart.id);
+            .eq("id", cart.id)
+            .eq("account_id", accountId);
 
-          // Decrement stock
+          // Decrement stock (tenant-scoped!)
           for (const item of cart.items) {
             try {
               const { data: product } = await supabase
                 .from("products")
                 .select("stock")
                 .eq("id", item.product_id)
+                .eq("account_id", accountId)
                 .single();
               if (product && Number(product.stock) >= item.qty) {
                 await supabase
                   .from("products")
                   .update({ stock: Number(product.stock) - item.qty })
-                  .eq("id", item.product_id);
+                  .eq("id", item.product_id)
+                  .eq("account_id", accountId);
               }
             } catch (e) { /* ignore stock errors */ }
+          }
+
+          const targetCustomerId = cart.customer_id || customerId;
+          if (targetCustomerId) {
+            await recomputeCustomerOrderStats(supabase, accountId, targetCustomerId);
           }
 
           return {
             success: true,
             order_id: order.id,
             order_number: orderNumber,
+            status: order.status,
+            payment_method: pm,
             total: cart.total,
             currency: cart.currency || "EGP",
             item_count: cart.items.reduce((s, i) => s + i.qty, 0),
@@ -526,42 +590,61 @@ export const createCartTools = (accountId, customerId, conversationId = null) =>
 };
 
 /**
- * Customer Memory Tool
- * Lets the AI read and write structured preferences + free-form memory
- * for a customer. Examples:
- *   - "prefers cash on delivery"
- *   - "allergic to peanuts"
- *   - "speaks Arabic only"
- *   - "VIP — gets 15% off"
+ * Consolidated Customer Memory Tools (Phase 2 Consolidation)
+ *
+ * Delegates reads and writes directly to the single authoritative
+ * `customer_memories` system (`src/lib/ai/customer-memory.js`) instead of
+ * maintaining a duplicate parallel memory store on `customers.ai_memory`.
  */
 export const createCustomerMemoryTools = (accountId, customerId) => {
+  const keyToCategory = (k = "") => {
+    const lower = String(k).toLowerCase();
+    if (lower.includes("size")) return "preference_size";
+    if (lower.includes("color") || lower.includes("colour")) return "preference_color";
+    if (lower.includes("budget") || lower.includes("price")) return "preference_budget";
+    if (lower.includes("lang")) return "preference_language";
+    if (lower.includes("style")) return "preference_style";
+    if (lower.includes("brand")) return "preference_brand";
+    if (lower.includes("category")) return "preference_category";
+    return "communication_preference";
+  };
+
   return {
     get_customer_preferences: tool({
       description:
-        "Read the customer's stored preferences and AI memory. " +
-        "Use this at the start of a conversation to personalize the interaction. " +
-        "Returns structured preferences (e.g. prefers_cod, language) and any free-form notes the AI has saved about this customer.",
+        "READ-ONLY: Read the customer's authoritative structured preferences and memory records.",
       inputSchema: z.object({}),
       execute: async () => {
         if (!customerId) return { success: false, error: "No customer context" };
         try {
           const supabase = getSupabase();
-          const { data: customer } = await supabase
-            .from("customers")
-            .select("preferences, ai_memory, vip, name, total_orders, lifetime_value")
-            .eq("id", customerId)
-            .eq("account_id", accountId)
-            .single();
-          if (!customer) return { success: false, error: "Customer not found" };
+          const [memories, { data: customer }] = await Promise.all([
+            retrieveRelevantCustomerMemories({ accountId, customerId, agent: "sales", limit: 15 }),
+            supabase
+              .from("customers")
+              .select("name, total_orders, total_spent, is_returning")
+              .eq("id", customerId)
+              .eq("account_id", accountId)
+              .maybeSingle(),
+          ]);
+
+          const preferences = {};
+          for (const m of memories || []) {
+            preferences[m.memory_key || m.category] = m.memory_value;
+          }
 
           return {
             success: true,
-            preferences: customer.preferences || {},
-            ai_memory: customer.ai_memory || "",
-            vip: customer.vip || false,
-            customer_name: customer.name,
-            total_orders: customer.total_orders || 0,
-            lifetime_value: customer.lifetime_value || 0,
+            preferences,
+            memories: (memories || []).map((m) => ({
+              category: m.category,
+              key: m.memory_key,
+              value: m.memory_value,
+              provenance: m.provenance,
+            })),
+            customer_name: customer?.name || null,
+            total_orders: customer?.total_orders || 0,
+            total_spent: customer?.total_spent || 0,
           };
         } catch (err) {
           return { success: false, error: err.message };
@@ -571,74 +654,45 @@ export const createCustomerMemoryTools = (accountId, customerId) => {
 
     save_customer_preference: tool({
       description:
-        "Save a structured preference for this customer. Use this when the customer mentions a durable preference " +
-        "like 'I prefer cash on delivery', 'I only speak Arabic', 'I'm allergic to peanuts', 'My size is M'. " +
-        "Common keys: prefers_cod (bool), language (string), allergies (array), size (string), preferred_payment (string), " +
-        "vip (bool), delivery_notes (string). Set replace=true to overwrite the entire preferences object.",
+        "Save a structured preference into the authoritative customer intelligence store (e.g. size, color, budget, preferred payment, language).",
       inputSchema: z.object({
-        key: z.string().describe("The preference key, e.g. 'prefers_cod', 'language', 'allergies'"),
-        value: z.any().describe("The preference value (string, number, boolean, or array)"),
+        key: z.string().describe("Preference key, e.g. 'preferred_size', 'language', 'preferred_payment'"),
+        value: z.any().describe("Preference value"),
       }),
       execute: async ({ key, value }) => {
         if (!customerId) return { success: false, error: "No customer context" };
-        try {
-          const supabase = getSupabase();
-          const { data: customer } = await supabase
-            .from("customers")
-            .select("preferences")
-            .eq("id", customerId)
-            .eq("account_id", accountId)
-            .single();
-          if (!customer) return { success: false, error: "Customer not found" };
-
-          const prefs = customer.preferences || {};
-          prefs[key] = value;
-
-          await supabase
-            .from("customers")
-            .update({ preferences: prefs, updated_at: new Date().toISOString() })
-            .eq("id", customerId);
-
-          return { success: true, preferences: prefs };
-        } catch (err) {
-          return { success: false, error: err.message };
-        }
+        const res = await upsertCustomerMemory({
+          accountId,
+          customerId,
+          category: keyToCategory(key),
+          memoryKey: String(key).trim().toLowerCase().slice(0, 60),
+          memoryValue: typeof value === "string" ? value : JSON.stringify(value),
+          provenance: "explicit",
+          confidence: 0.95,
+          source: "ai_tool_save_preference",
+        });
+        return res;
       },
     }),
 
     append_customer_memory: tool({
       description:
-        "Append a free-form note to the customer's AI memory. Use this to remember context the AI should know " +
-        "for future conversations — e.g. 'Customer was upset about delayed delivery on 2024-03-15, gave 10% discount', " +
-        "'Customer is a repeat buyer of skincare products', 'Customer asked about wholesale pricing'. " +
-        "Notes are timestamped automatically. Keep them short (1-2 sentences).",
+        "Record an important customer-specific fact into the authoritative customer intelligence store.",
       inputSchema: z.object({
-        note: z.string().max(500).describe("The memory note to append (max 500 chars)"),
+        note: z.string().max(400).describe("Concise customer fact (max 400 chars)"),
       }),
       execute: async ({ note }) => {
         if (!customerId) return { success: false, error: "No customer context" };
-        try {
-          const supabase = getSupabase();
-          const { data: customer } = await supabase
-            .from("customers")
-            .select("ai_memory")
-            .eq("id", customerId)
-            .eq("account_id", accountId)
-            .single();
-          if (!customer) return { success: false, error: "Customer not found" };
-
-          const ts = new Date().toISOString().slice(0, 10);
-          const newMemory = (customer.ai_memory || "") + `\n[${ts}] ${note}`.trim();
-
-          await supabase
-            .from("customers")
-            .update({ ai_memory: newMemory, updated_at: new Date().toISOString() })
-            .eq("id", customerId);
-
-          return { success: true, memory: newMemory };
-        } catch (err) {
-          return { success: false, error: err.message };
-        }
+        return upsertCustomerMemory({
+          accountId,
+          customerId,
+          category: "conversation_fact",
+          memoryKey: `fact_${Date.now().toString(36)}`,
+          memoryValue: String(note || "").trim(),
+          provenance: "observed",
+          confidence: 0.85,
+          source: "ai_tool_append_memory",
+        });
       },
     }),
   };

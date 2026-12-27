@@ -1,5 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import crypto from "crypto";
+import { getAuthUser } from "@/lib/auth-helper";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 // Service role client (lazy-initialized)
 let _supabase = null;
@@ -13,25 +16,43 @@ function getSupabase() {
   return _supabase;
 }
 
+function isAuthorizedCron(request) {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const authHeader = request.headers.get("authorization") || "";
+  const cronHeader = request.headers.get("x-cron-secret") || "";
+  const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : cronHeader.trim();
+  if (!provided || provided.length !== expected.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(provided, "utf8"), Buffer.from(expected, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * POST /api/abandoned-carts/detect
  *
- * Called by automation/cron to detect new abandoned carts.
- * Finds conversations where customer asked about products but no order was created
- * in the last N hours.
- *
- * Body: {
- *   account_id (required),
- *   hours? (default: 2) - hours of inactivity before marking as abandoned
- * }
+ * Called by authenticated merchant OR authorized cron (CRON_SECRET) to detect new abandoned carts.
  */
 export async function POST(request) {
   try {
-    const body = await request.json();
-    const { account_id, hours = 2 } = body;
+    const body = await request.json().catch(() => ({}));
+    const { hours = 2 } = body;
 
-    if (!account_id) {
-      return NextResponse.json({ error: "account_id is required" }, { status: 400 });
+    let account_id = null;
+    if (isAuthorizedCron(request)) {
+      account_id = body.account_id || null;
+      if (!account_id) {
+        return NextResponse.json({ error: "account_id is required for cron invocation" }, { status: 400 });
+      }
+    } else {
+      const user = await getAuthUser(request);
+      if (!user) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const { effectiveAccountId } = await resolveEffectiveAccount(user);
+      account_id = effectiveAccountId || user.id;
     }
 
     const supabase = getSupabase();

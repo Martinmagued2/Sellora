@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { getAuthUser } from "@/lib/auth-helper";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 // Service role client (lazy-initialized)
 let _supabase = null;
@@ -17,17 +19,23 @@ function getSupabase() {
  * PATCH /api/abandoned-carts/[id]
  *
  * Update cart status (mark as reminded, recovered, expired).
- *
- * Body: { status, account_id, recovery_order_id?, coupon_code? }
+ * Enforces authentication & workspace isolation — never trusts raw account_id from body.
  */
 export async function PATCH(request, { params }) {
   try {
-    const { id } = params;
-    const body = await request.json();
-    const { status, account_id, recovery_order_id, coupon_code } = body;
+    const user = await getAuthUser(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const accountId = effectiveAccountId || user.id;
 
-    if (!id || !status || !account_id) {
-      return NextResponse.json({ error: "id, status, and account_id are required" }, { status: 400 });
+    const { id } = await params;
+    const body = await request.json();
+    const { status, recovery_order_id, coupon_code } = body;
+
+    if (!id || !status) {
+      return NextResponse.json({ error: "id and status are required" }, { status: 400 });
     }
 
     const validStatuses = ["abandoned", "reminded", "recovered", "expired"];
@@ -37,12 +45,12 @@ export async function PATCH(request, { params }) {
 
     const supabase = getSupabase();
 
-    // Verify the cart belongs to the account
+    // Verify the cart belongs to the authenticated workspace
     const { data: existing, error: fetchError } = await supabase
       .from("abandoned_carts")
       .select("id, status")
       .eq("id", id)
-      .eq("account_id", account_id)
+      .eq("account_id", accountId)
       .single();
 
     if (fetchError || !existing) {
@@ -53,7 +61,6 @@ export async function PATCH(request, { params }) {
     const updates = { status };
 
     if (status === "reminded") {
-      // Determine if this is first or second reminder
       if (existing.status === "abandoned") {
         updates.first_reminder_at = new Date().toISOString();
       } else if (existing.status === "reminded") {
@@ -74,6 +81,7 @@ export async function PATCH(request, { params }) {
       .from("abandoned_carts")
       .update(updates)
       .eq("id", id)
+      .eq("account_id", accountId)
       .select(`
         *,
         customer:customers(id, name, email, phone, channel, platform_id),
@@ -97,22 +105,28 @@ export async function PATCH(request, { params }) {
  * POST /api/abandoned-carts/[id]
  *
  * Send a reminder message for a specific abandoned cart.
- *
- * Body: { account_id, message?, include_discount?, discount_percent? }
+ * Enforces authentication & workspace isolation.
  */
 export async function POST(request, { params }) {
   try {
-    const { id } = params;
-    const body = await request.json();
-    const { account_id, message, include_discount = false, discount_percent } = body;
+    const user = await getAuthUser(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const accountId = effectiveAccountId || user.id;
 
-    if (!id || !account_id) {
-      return NextResponse.json({ error: "id and account_id are required" }, { status: 400 });
+    const { id } = await params;
+    const body = await request.json();
+    const { message, include_discount = false, discount_percent } = body;
+
+    if (!id) {
+      return NextResponse.json({ error: "id is required" }, { status: 400 });
     }
 
     const supabase = getSupabase();
 
-    // Get the cart with customer and conversation info
+    // Get the cart scoped strictly to the authenticated workspace
     const { data: cart, error: cartError } = await supabase
       .from("abandoned_carts")
       .select(`
@@ -121,7 +135,7 @@ export async function POST(request, { params }) {
         conversation:conversations(id, channel, status, account_id)
       `)
       .eq("id", id)
-      .eq("account_id", account_id)
+      .eq("account_id", accountId)
       .single();
 
     if (cartError || !cart) {
@@ -143,22 +157,27 @@ export async function POST(request, { params }) {
 
       if (include_discount) {
         const discount = discount_percent || 10;
-        // Generate a coupon code
         const couponCode = `SAVE${discount}${Date.now().toString(36).toUpperCase()}`;
         reminderMessage += ` Here's a special discount: ${couponCode} for ${discount}% off!`;
 
-        // Update cart with coupon code
         await supabase
           .from("abandoned_carts")
           .update({ coupon_code: couponCode })
-          .eq("id", id);
+          .eq("id", id)
+          .eq("account_id", accountId);
       }
     }
 
-    // Send the message via the existing message sending infrastructure
+    // Forward caller auth headers when delegating to /api/messages/send
+    const forwardHeaders = { "Content-Type": "application/json" };
+    const cookieHeader = request.headers.get("cookie");
+    const authHeader = request.headers.get("authorization");
+    if (cookieHeader) forwardHeaders["cookie"] = cookieHeader;
+    if (authHeader) forwardHeaders["authorization"] = authHeader;
+
     const sendRes = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/api/messages/send`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: forwardHeaders,
       body: JSON.stringify({
         conversationId: cart.conversation.id,
         content: reminderMessage,
@@ -185,7 +204,8 @@ export async function POST(request, { params }) {
     await supabase
       .from("abandoned_carts")
       .update(updates)
-      .eq("id", id);
+      .eq("id", id)
+      .eq("account_id", accountId);
 
     return NextResponse.json({
       success: true,

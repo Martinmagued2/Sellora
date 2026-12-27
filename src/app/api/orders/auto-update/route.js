@@ -5,6 +5,7 @@ import { getAuthUser } from "@/lib/auth-helper";
 import { resolveEffectiveAccount } from "@/lib/team-auth";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { decryptToken } from "@/lib/token-encryption";
+import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -24,7 +25,7 @@ export async function POST(req) {
 
     const admin = getAdminClient();
     const { data: order } = await admin.from("orders")
-      .select("id, order_number, status, payment_status, total, currency, customer_id, channel, customers(name, phone), accounts(whatsapp_access_token, whatsapp_phone_number_id, business_name)")
+      .select("id, order_number, status, payment_status, total, currency, customer_id, channel, items, customers(name, phone), accounts(whatsapp_access_token, whatsapp_phone_number_id, business_name)")
       .eq("id", orderId).eq("account_id", acctId).single();
     if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
 
@@ -62,7 +63,27 @@ export async function POST(req) {
 
     if (Object.keys(update).length === 0) return NextResponse.json({ success: true, message: "No changes needed" });
 
-    await admin.from("orders").update(update).eq("id", orderId);
+    // Restore stock when transitioning from non-cancelled into cancelled/returned
+    const wasRestored = ["cancelled", "returned"].includes(order.status);
+    const isNowCancelled = update.status && ["cancelled", "returned"].includes(update.status);
+    if (!wasRestored && isNowCancelled && Array.isArray(order.items)) {
+      for (const item of order.items) {
+        const qty = Number(item.quantity ?? item.qty ?? 0);
+        if (item.product_id && qty > 0) {
+          const { data: p } = await admin.from("products").select("stock").eq("id", item.product_id).eq("account_id", acctId).maybeSingle();
+          if (p && typeof p.stock === "number") {
+            await admin.from("products").update({ stock: p.stock + qty }).eq("id", item.product_id).eq("account_id", acctId);
+          }
+        }
+      }
+    }
+
+    await admin.from("orders").update(update).eq("id", orderId).eq("account_id", acctId);
+
+    // Recompute authoritative customer order stats (only counts confirmed/processing/shipped/delivered)
+    if (order.customer_id) {
+      await recomputeCustomerOrderStats(admin, acctId, order.customer_id);
+    }
 
     // Send WhatsApp notification
     if (shouldNotify && order.channel === "whatsapp" && order.customers?.phone && order.accounts?.whatsapp_access_token) {

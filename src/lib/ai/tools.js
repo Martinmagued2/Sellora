@@ -24,6 +24,7 @@ import { createClient } from "@supabase/supabase-js";
 import { dispatchWebhook } from "@/lib/webhooks";
 import { notify } from "@/lib/notifications";
 import { sanitizeUntrustedData } from "./security";
+import { recomputeCustomerOrderStats } from "@/lib/customers/order-stats";
 
 let _supabase = null;
 function getSupabase() {
@@ -559,6 +560,63 @@ function buildGetOrderStatusTool(accountId, customerId) {
   });
 }
 
+function buildGetStoreInfoTool(accountId) {
+  return tool({
+    description:
+      "READ-ONLY: Retrieve the business's real generated online store URL, store name, description, and active product count. Call this whenever a customer asks for the website, store link, or where to browse all products.",
+    inputSchema: z.object({}),
+    execute: async () => {
+      if (!accountId) return { success: false, error: "Merchant context missing" };
+      const supabase = getSupabase();
+      const [{ data: stores }, { data: account }] = await Promise.all([
+        supabase
+          .from("stores")
+          .select("id, name, slug, description, currency, country, is_active")
+          .eq("account_id", accountId)
+          .eq("is_active", true)
+          .order("created_at", { ascending: true })
+          .limit(3),
+        supabase
+          .from("accounts")
+          .select("business_name, currency, country")
+          .eq("id", accountId)
+          .maybeSingle(),
+      ]);
+
+      const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com").replace(/\/$/, "");
+      const activeStores = (stores || []).filter((s) => s.slug);
+      if (activeStores.length === 0) {
+        return {
+          success: true,
+          has_store: false,
+          business_name: account?.business_name || "our store",
+          message: "No public online store URL has been published yet. Do NOT invent a URL — help the customer browse products directly in chat.",
+        };
+      }
+
+      const primary = activeStores[0];
+      return {
+        success: true,
+        has_store: true,
+        store: {
+          id: primary.id,
+          name: sanitizeUntrustedData(primary.name, 100),
+          slug: primary.slug,
+          url: `${appUrl}/store/${primary.slug}`,
+          description: sanitizeUntrustedData(primary.description || "", 260),
+          currency: primary.currency || account?.currency || "EGP",
+          country: primary.country || account?.country || "Egypt",
+        },
+        stores: activeStores.map((s) => ({
+          id: s.id,
+          name: sanitizeUntrustedData(s.name, 100),
+          url: `${appUrl}/store/${s.slug}`,
+        })),
+      };
+    },
+  });
+}
+
 // ═════════════════════════════════════════════════════════════════════════════
 // 1. SALES AGENT TOOLS (Read + Confirmed Order Creation Write)
 // ═════════════════════════════════════════════════════════════════════════════
@@ -571,6 +629,7 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
     validate_coupon: buildValidateCouponTool(accountId),
     get_customer_orders: buildGetCustomerOrdersTool(accountId, customerId),
     get_order_status: buildGetOrderStatusTool(accountId, customerId),
+    get_store_info: buildGetStoreInfoTool(accountId),
 
     personalized_recommendations: tool({
       description:
@@ -917,6 +976,41 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
         const finalPaymentMethod = paymentMethod || payment_method || "cod";
         const supabase = getSupabase();
 
+        // 0. Enforce Business Owner Payment Rules (Phase 5.4 & Phase 9)
+        const { data: merchantAcct } = await supabase
+          .from("accounts")
+          .select("*")
+          .eq("id", accountId)
+          .maybeSingle();
+        const acctSettings =
+          merchantAcct?.settings && typeof merchantAcct.settings === "object" ? merchantAcct.settings : {};
+        const codAllowed = merchantAcct?.cod_enabled !== false && acctSettings.cod_enabled !== false;
+        if (finalPaymentMethod === "cod" && !codAllowed) {
+          return {
+            success: false,
+            error: "Cash on Delivery (COD) is disabled by this store. Please ask the customer to choose an enabled payment method.",
+          };
+        }
+        const instapayHandle = merchantAcct?.instapay_handle || acctSettings.instapay_handle || null;
+        const walletNumber = merchantAcct?.wallet_number || acctSettings.wallet_number || null;
+        if (finalPaymentMethod === "instapay" && (merchantAcct?.instapay_enabled === false || acctSettings.instapay_enabled === false)) {
+          return {
+            success: false,
+            error: "InstaPay is disabled by this store. Please offer an enabled payment method instead.",
+          };
+        }
+        if (finalPaymentMethod === "vodafone_cash" && (merchantAcct?.wallet_enabled === false || acctSettings.wallet_enabled === false)) {
+          return {
+            success: false,
+            error: "Mobile wallet payment is disabled by this store. Please offer an enabled payment method instead.",
+          };
+        }
+        const autoConfirmCod =
+          merchantAcct?.ai_auto_confirm_cod !== false && acctSettings.ai_auto_confirm_cod !== false;
+        const shippingFeeCfg = Number(merchantAcct?.shipping_fee ?? acctSettings.shipping_fee ?? 0) || 0;
+        const freeShipThreshold =
+          Number(merchantAcct?.free_shipping_threshold ?? acctSettings.free_shipping_threshold ?? 0) || 0;
+
         // 1. Server-side price, variant & stock validation (NEVER trust LLM prices)
         let subtotal = 0;
         const dbItems = [];
@@ -1067,6 +1161,18 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
         }
 
         // 4. Insert Order (selecting BOTH id and order_number)
+        // COD with explicit customer confirmation + merchant auto_confirm_cod -> "confirmed"
+        // Electronic payments (InstaPay / Vodafone Cash) -> "pending" + payment_status "awaiting_payment"
+        // (NEVER marked paid automatically until verified/approved!)
+        const isElectronicPayment = ["instapay", "vodafone_cash", "bank_transfer"].includes(finalPaymentMethod);
+        const appliedShippingFee =
+          shippingFeeCfg > 0 && !(freeShipThreshold > 0 && total >= freeShipThreshold)
+            ? shippingFeeCfg
+            : 0;
+        const finalTotalWithShipping = Number((total + appliedShippingFee).toFixed(2));
+        const initialOrderStatus = !isElectronicPayment && autoConfirmCod ? "confirmed" : "pending";
+        const initialPaymentStatus = isElectronicPayment ? "awaiting_payment" : "pending";
+
         const { data: order, error } = await supabase
           .from("orders")
           .insert({
@@ -1074,12 +1180,13 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
             customer_id: customerId,
             items: dbItems,
             subtotal: Number(subtotal.toFixed(2)),
-            total: Number(total.toFixed(2)),
+            total: finalTotalWithShipping,
             coupon_id: couponId,
             coupon_code: couponId ? normalizedCoupon : null,
             discount_amount: Number(discountAmount.toFixed(2)),
-            status: "pending",
+            status: initialOrderStatus,
             payment_method: finalPaymentMethod,
+            payment_status: initialPaymentStatus,
             shipping_address: finalShippingAddress,
             source: "ai_agent",
           })
@@ -1120,19 +1227,33 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
           success: true,
           order_id: order.id,
           order_number: order.order_number,
+          status: initialOrderStatus,
+          payment_status: initialPaymentStatus,
           subtotal: Number(subtotal.toFixed(2)),
           discount_amount: Number(discountAmount.toFixed(2)),
-          total: Number(total.toFixed(2)),
+          shipping_fee: appliedShippingFee,
+          total: finalTotalWithShipping,
           currency,
           payment_method: finalPaymentMethod,
-          message: `Order #${order.order_number} created! Total: ${total.toFixed(2)} ${currency}.`,
+          message:
+            initialOrderStatus === "confirmed"
+              ? `Order #${order.order_number} confirmed! Total: ${finalTotalWithShipping.toFixed(2)} ${currency}.`
+              : `Order #${order.order_number} created and awaiting payment verification. Total: ${finalTotalWithShipping.toFixed(2)} ${currency}.`,
         };
 
-        // Attach Sellora checkout instructions for InstaPay / Vodafone Cash
-        if (["instapay", "vodafone_cash"].includes(finalPaymentMethod) && order.id) {
+        // Attach configured merchant instructions & Sellora checkout link for InstaPay / Vodafone Cash
+        if (isElectronicPayment && order.id) {
           const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com").replace(/\/$/, "");
           const checkoutUrl = `${appUrl}/checkout/${order.id}`;
           result.payment_link = checkoutUrl;
+          result.payment_instructions =
+            finalPaymentMethod === "instapay"
+              ? instapayHandle
+                ? `Transfer ${finalTotalWithShipping.toFixed(2)} ${currency} to InstaPay account: ${instapayHandle}, then send your payment screenshot here or upload it at ${checkoutUrl} for verification.`
+                : `Complete your InstaPay transfer and upload your payment screenshot at ${checkoutUrl} for merchant verification.`
+              : walletNumber
+                ? `Transfer ${finalTotalWithShipping.toFixed(2)} ${currency} to wallet: ${walletNumber}, then send your payment screenshot here or upload it at ${checkoutUrl} for verification.`
+                : `Complete your wallet transfer and upload your payment screenshot at ${checkoutUrl} for merchant verification.`;
           await supabase
             .from("orders")
             .update({ payment_link: checkoutUrl })
@@ -1140,37 +1261,29 @@ export const createSalesTools = (accountId, customerId, conversationId = null) =
             .eq("account_id", accountId);
         }
 
-        // 6. Automatically increment customer total_orders & total_spent and save contact details
+        // 6. Authoritative, idempotent customer order stats recompute (counts ONLY confirmed+ orders)
         let resolvedCustomerName = String(customerName || customer_name || "").trim();
         const resolvedCustomerPhone = String(customerPhone || customer_phone || "").trim();
         try {
           const { data: custRow } = await supabase
             .from("customers")
-            .select("id, name, phone, address, total_orders, total_spent")
+            .select("id, name, phone, address")
             .eq("id", customerId)
             .eq("account_id", accountId)
             .maybeSingle();
 
           if (custRow) {
             if (!resolvedCustomerName && custRow.name) resolvedCustomerName = custRow.name;
-            const customerUpdates = {
-              total_orders: (Number(custRow.total_orders) || 0) + 1,
-              total_spent: Number(((Number(custRow.total_spent) || 0) + Number(total)).toFixed(2)),
-              last_active_at: new Date().toISOString(),
-            };
-            if (resolvedCustomerPhone && !custRow.phone) customerUpdates.phone = resolvedCustomerPhone;
-            if (finalShippingAddress && !custRow.address) customerUpdates.address = finalShippingAddress;
+            const extraContact = {};
+            if (resolvedCustomerPhone && !custRow.phone) extraContact.phone = resolvedCustomerPhone;
+            if (finalShippingAddress && !custRow.address) extraContact.address = finalShippingAddress;
             if (resolvedCustomerName && (!custRow.name || custRow.name === "Customer" || custRow.name.startsWith("User "))) {
-              customerUpdates.name = resolvedCustomerName;
+              extraContact.name = resolvedCustomerName;
             }
-            await supabase
-              .from("customers")
-              .update(customerUpdates)
-              .eq("id", customerId)
-              .eq("account_id", accountId);
+            await recomputeCustomerOrderStats(supabase, accountId, customerId, extraContact);
           }
         } catch (custErr) {
-          console.warn("[create_order] Failed to update customer order count:", custErr?.message);
+          console.warn("[create_order] Failed to recompute customer order stats:", custErr?.message);
         }
 
         // 7. Automatically flag the conversation with new_order tag so merchants spot it immediately in Inbox
@@ -1258,6 +1371,7 @@ export const createSupportTools = (accountId, customerId, conversationId = null)
     get_customer_orders: buildGetCustomerOrdersTool(accountId, customerId),
     get_order_status: buildGetOrderStatusTool(accountId, customerId),
     search_products: buildSearchProductsTool(accountId),
+    get_store_info: buildGetStoreInfoTool(accountId),
 
     record_support_issue: tool({
       description:

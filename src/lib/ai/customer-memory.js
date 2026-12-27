@@ -131,9 +131,9 @@ export function extractCustomerMemoriesFromMessage(message = "", catalogProducts
       text
     );
 
-  // 1. Color preferences
+  // 1. Color preferences (EN + AR + Franco-Arabic)
   const colorMap = [
-    { regex: /\b(prefer|like|love|want|wear)\b[^.?!]{0,30}\b(black|white|navy|blue|red|green|beige|grey|gray|brown|pink|olive)\b/i, group: 2 },
+    { regex: /\b(prefer|like|love|want|wear|3ayz|3ayza|ba7eb)\b[^.?!]{0,30}\b(black|white|navy|blue|red|green|beige|grey|gray|brown|pink|olive|eswed|aswad|abyad|azra2|a7mar|a5dar|bonny)\b/i, group: 2 },
     { regex: /(بحب|بفضل|عايز|عايزة)\s+(اللون\s+)?(الأسود|اسود|الأبيض|ابيض|كحلي|أزرق|ازرق|أحمر|احمر|أخضر|اخضر|بيج|رمادي|بني)/, group: 3 },
   ];
   for (const { regex, group } of colorMap) {
@@ -173,7 +173,7 @@ export function extractCustomerMemoriesFromMessage(message = "", catalogProducts
   };
   const sizeMatch =
     text.match(
-      /\b(?:my\s+size\s+is|i\s+wear|i\s+prefer\s+(?:size\s+)?|prefer\s+size|size)\s*[:=]?\s*(extra\s+extra\s+large|extra\s+extra\s+small|extra\s+small|extra\s+large|xx-large|x-small|x-large|small|medium|med|large|XXS|XS|S|M|L|XL|XXL|2XL|3XL|3[6-9]|4[0-6])\b/i
+      /\b(?:my\s+size\s+is|i\s+wear|i\s+prefer\s+(?:size\s+)?|prefer\s+size|size|ma2asy|ma2as|maas)\s*[:=]?\s*(extra\s+extra\s+large|extra\s+extra\s+small|extra\s+small|extra\s+large|xx-large|x-small|x-large|small|medium|med|large|XXS|XS|S|M|L|XL|XXL|2XL|3XL|3[6-9]|4[0-6])\b/i
     ) ||
     text.match(/(?:مقاسي|مقاس)\s*[:=]?\s*(اكس\s*لارج|إكس\s*لارج|سمول|ميديم|لارج|وسط|XS|S|M|L|XL|XXL|3[6-9]|4[0-6])/i);
   if (sizeMatch && sizeMatch[1]) {
