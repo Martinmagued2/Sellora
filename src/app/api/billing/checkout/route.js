@@ -15,7 +15,10 @@ export async function POST(request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { plan, interval } = await request.json();
+    const body = await request.json();
+    const rawPlan = body.plan;
+    const plan = rawPlan === "pro" ? "professional" : rawPlan;
+    const interval = body.interval || body.billing_cycle || "monthly";
 
     if (!plan || !["starter", "professional", "business"].includes(plan)) {
       return NextResponse.json({ error: "Invalid plan" }, { status: 400 });

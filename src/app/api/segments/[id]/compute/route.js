@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import crypto from "crypto";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 let _supabase = null;
 function getSupabase() {
@@ -14,42 +16,72 @@ function getSupabase() {
   return _supabase;
 }
 
+function isInternalCronRequest(req) {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const authHeader = req.headers.get("authorization") || "";
+  const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+  if (!provided) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /**
  * POST /api/segments/[id]/compute - Recompute segment customers
  */
 export async function POST(req, { params }) {
   try {
-    const cookieStore = await cookies();
-    const supabaseAuth = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-      { cookies: { getAll() { return cookieStore.getAll(); } } }
-    );
-
-    const { data: { user }, error: authError } = await supabaseAuth.auth.getUser();
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const { id } = await params;
     const supabase = getSupabase();
 
-    // Get segment
-    const { data: segment, error: segErr } = await supabase
-      .from("customer_segments")
-      .select("*")
-      .eq("id", id)
-      .eq("account_id", user.id)
-      .single();
+    let segment = null;
+    let acctId = null;
 
-    if (segErr || !segment) {
-      return NextResponse.json({ error: "Segment not found" }, { status: 404 });
+    if (isInternalCronRequest(req)) {
+      const { data: seg, error: segErr } = await supabase
+        .from("customer_segments")
+        .select("*")
+        .eq("id", id)
+        .single();
+      if (segErr || !seg) {
+        return NextResponse.json({ error: "Segment not found" }, { status: 404 });
+      }
+      segment = seg;
+      acctId = seg.account_id;
+    } else {
+      const cookieStore = await cookies();
+      const supabaseAuth = createServerClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+        { cookies: { getAll() { return cookieStore.getAll(); } } }
+      );
+
+      const { data: { user }, error: authError } = await supabaseAuth.auth.getUser();
+      if (authError || !user) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+
+      const { effectiveAccountId } = await resolveEffectiveAccount(user);
+      acctId = effectiveAccountId || user.id;
+
+      const { data: seg, error: segErr } = await supabase
+        .from("customer_segments")
+        .select("*")
+        .eq("id", id)
+        .eq("account_id", acctId)
+        .single();
+
+      if (segErr || !seg) {
+        return NextResponse.json({ error: "Segment not found" }, { status: 404 });
+      }
+      segment = seg;
     }
 
     const rules = segment.rules || { operator: "AND", conditions: [] };
 
     // Build query for matching customers
-    let query = supabase.from("customers").select("id").eq("account_id", user.id);
+    let query = supabase.from("customers").select("id").eq("account_id", acctId);
 
     const ALLOWED_SEGMENT_FIELDS = [
       "total_spent", "total_orders", "tags", "created_at", "first_seen_at",

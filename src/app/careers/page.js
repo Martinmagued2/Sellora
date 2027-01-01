@@ -3,8 +3,15 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const CAREERS_MD = `We are building the definitive operating system for modern social commerce across Egypt, the Middle East, and beyond.
+
+We are a product-focused team of engineers, designers, and e-commerce builders who value rapid execution, architectural simplicity, and honest software. While we do not have open public requisitions right now, we are always glad to meet full-stack Next.js engineers, product designers, and AI systems builders in Cairo or remotely.
+
+**Want to build with us?** Send your GitHub profile, live projects, and portfolio directly to our founding team at **[support@sellorachat.com](mailto:support@sellorachat.com)** or connect on LinkedIn.`;
 
 export default function Page() {
   return (
@@ -29,8 +36,8 @@ export default function Page() {
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
             Careers at Sellora
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"We are building the definitive operating system for automated social commerce across Egypt, the Middle East, and beyond.\n\nWe are a product-obsessed team of engineers, designers, and e-commerce builders who value rapid execution, architectural simplicity, and zero-BS software. While we do not have open public requisitions at this exact moment, we are always eager to connect with exceptional full-stack TypeScript/Next.js engineers, UI/UX product designers, and AI systems architects in Cairo and remotely.\n\n**Want to build with us?** Send your GitHub profile, live projects, and portfolio directly to our founding team at **support@sellora.app** or connect on LinkedIn."}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={CAREERS_MD} />
           </div>
           <div style={{ marginTop: "40px", textAlign: "center", display: "flex", justifyContent: "center", gap: "16px", flexWrap: "wrap" }}>
             <Link href="/signup" className="btn-designer-primary" style={{ textDecoration: "none" }}>

@@ -269,7 +269,7 @@ async function deliverChannelMessage({ db, accountId, channel, recipientId, text
       if (!acc?.telegram_bot_token) return false;
       const { sendTelegramMessage } = await import("@/lib/telegram");
       await sendTelegramMessage({
-        botToken: acc.telegram_bot_token,
+        botToken: decryptToken(acc.telegram_bot_token),
         chatId: recipientId,
         text,
       });

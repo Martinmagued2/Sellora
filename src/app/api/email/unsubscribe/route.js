@@ -9,6 +9,8 @@
  */
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
+import { getAuthUser } from "@/lib/auth-helper";
 
 let _admin = null;
 function getAdmin() {
@@ -18,6 +20,40 @@ function getAdmin() {
       process.env.SUPABASE_SERVICE_ROLE_KEY
     );
   return _admin;
+}
+
+function verifyResendSignature(rawBody, req) {
+  const secret = process.env.RESEND_WEBHOOK_SECRET;
+  if (!secret) return false;
+  const svixId = req.headers.get("svix-id");
+  const svixTimestamp = req.headers.get("svix-timestamp");
+  const svixSignature = req.headers.get("svix-signature");
+  if (!svixId || !svixTimestamp || !svixSignature) return false;
+
+  const ts = parseInt(svixTimestamp, 10);
+  if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+    return false;
+  }
+
+  const secretBytes = secret.startsWith("whsec_")
+    ? Buffer.from(secret.slice(6), "base64")
+    : Buffer.from(secret, "utf8");
+  const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
+  const expected = crypto
+    .createHmac("sha256", secretBytes)
+    .update(signedContent)
+    .digest("base64");
+
+  const signatures = svixSignature.split(" ").map((s) => s.replace(/^v1,/, "").trim());
+  return signatures.some((sig) => {
+    try {
+      const a = Buffer.from(sig);
+      const b = Buffer.from(expected);
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+      return false;
+    }
+  });
 }
 
 const CONFIRMATION_HTML = `
@@ -41,7 +77,7 @@ const CONFIRMATION_HTML = `
     <div class="icon">✓</div>
     <h1>You're unsubscribed</h1>
     <p>You will no longer receive these emails from Sellora. This may take up to 24 hours to take full effect.</p>
-    <a href="https://sellorachat.com">Visit Sellora</a>
+    <a href="https://www.sellorachat.com">Visit Sellora</a>
   </div>
 </body>
 </html>
@@ -60,7 +96,7 @@ export async function GET(req) {
   }
 
   // Update the unsubscribe row to mark it confirmed
-  const { data, error } = await admin
+  const { error } = await admin
     .from("email_unsubscribes")
     .update({ reason: "user_clicked", created_at: new Date().toISOString() })
     .eq("token", token)
@@ -79,36 +115,77 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
-  // One-click unsubscribe (RFC 8058) — Resend sends a POST with the email
-  // in the body. We extract it and mark as unsubscribed.
+  // One-click unsubscribe (RFC 8058) or verified Resend webhook.
+  // SECURITY: Require either a valid per-email token, a signed Resend/Svix webhook,
+  // or an authenticated session matching the target email.
   try {
-    const body = await req.json().catch(() => ({}));
-    const email = body.email || body.recipient || body.To;
-    const eventType = body.type || body.event;
-
-    if (!email) {
-      return NextResponse.json({ error: "No email in payload" }, { status: 400 });
+    const url = new URL(req.url);
+    const rawBody = await req.text();
+    let body = {};
+    try {
+      body = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      // RFC 8058 List-Unsubscribe-Post sends form-encoded "List-Unsubscribe=One-Click"
+      body = {};
     }
 
+    const token = url.searchParams.get("token") || body.token || null;
     const admin = getAdmin();
     if (!admin) {
       return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
     }
 
-    // If this is a Resend webhook (event: "email.unsubscribed" or "email.complained"),
-    // insert/update the unsubscribes table
-    const isComplaint = eventType === "email.complained";
+    // Path 1: Token-authenticated RFC 8058 one-click unsubscribe
+    if (token && typeof token === "string") {
+      const { data: existing } = await admin
+        .from("email_unsubscribes")
+        .update({ reason: "one_click", created_at: new Date().toISOString() })
+        .eq("token", token)
+        .select("id")
+        .maybeSingle();
+
+      if (!existing) {
+        return NextResponse.json({ error: "Invalid unsubscribe token" }, { status: 401 });
+      }
+      return NextResponse.json({ success: true });
+    }
+
+    const email = (body.email || body.data?.to?.[0] || body.recipient || body.To || "")
+      .toString()
+      .trim()
+      .toLowerCase();
+    const eventType = body.type || body.event;
+
+    if (!email) {
+      return NextResponse.json({ error: "Missing token or email" }, { status: 400 });
+    }
+
+    // Path 2: Signed Resend webhook
+    const isSignedWebhook = verifyResendSignature(rawBody, req);
+
+    // Path 3: Authenticated user unsubscribing their own email
+    let isSelfAuth = false;
+    if (!isSignedWebhook) {
+      const user = await getAuthUser(req);
+      isSelfAuth = Boolean(user?.email && user.email.toLowerCase() === email);
+    }
+
+    if (!isSignedWebhook && !isSelfAuth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const isComplaint = isSignedWebhook && eventType === "email.complained";
     await admin.from("email_unsubscribes").upsert(
       {
         email,
         template_type: "all",
         reason: isComplaint ? "complaint" : "one_click",
-        token: `resend_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        token: crypto.randomBytes(24).toString("hex"),
       },
       { onConflict: "email,account_id,template_type" }
     );
 
-    return NextResponse.json({ success: true, email });
+    return NextResponse.json({ success: true });
   } catch (e) {
     console.error("[UNSUBSCRIBE POST]", e);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

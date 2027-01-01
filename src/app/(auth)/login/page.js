@@ -147,46 +147,46 @@ function LoginContent() {
           </h2>
 
           <p className="auth-brand-desc">
-            Join 2,500+ sellers who automated their WhatsApp, Instagram &amp; Facebook sales
-            and never missed a midnight message again.
+            Unify your WhatsApp, Instagram, Facebook Messenger, Telegram &amp; Email sales
+            in one calm workspace so no customer message goes unanswered.
           </p>
 
           <div className="auth-proof-cards">
             <div className="auth-proof-card">
               <div className="auth-proof-icon purple"><Bot size={20} /></div>
               <div className="auth-proof-text">
-                AI replied to 847 messages today<br />
-                <span>Average response time: 0.8 seconds</span>
+                24/7 Multilingual AI Replies<br />
+                <span>Arabic (including Egyptian dialect), English &amp; French</span>
               </div>
             </div>
             <div className="auth-proof-card">
               <div className="auth-proof-icon green"><ShoppingBag size={20} /></div>
               <div className="auth-proof-text">
-                89 new orders placed today<br />
-                <span>$12,450 in revenue this month</span>
+                Orders, Catalog &amp; CRM Together<br />
+                <span>Every conversation tied to customer history</span>
               </div>
             </div>
             <div className="auth-proof-card">
               <div className="auth-proof-icon blue"><Zap size={20} /></div>
               <div className="auth-proof-text">
-                67% of conversations handled by AI<br />
-                <span>Your team focuses on what matters</span>
+                Instant Human Escalation<br />
+                <span>AI handles routine replies while your team stays in control</span>
               </div>
             </div>
           </div>
 
           <div className="auth-stats">
             <div>
-              <div className="auth-stat-value text-gradient-static">2,500+</div>
-              <div className="auth-stat-label">Active Sellers</div>
+              <div className="auth-stat-value text-gradient-static">5</div>
+              <div className="auth-stat-label">Channels Unified</div>
             </div>
             <div>
-              <div className="auth-stat-value text-gradient-static">1.2M+</div>
-              <div className="auth-stat-label">Messages Automated</div>
+              <div className="auth-stat-value text-gradient-static">24/7</div>
+              <div className="auth-stat-label">AI Coverage</div>
             </div>
             <div>
-              <div className="auth-stat-value text-gradient-static">98%</div>
-              <div className="auth-stat-label">Satisfaction</div>
+              <div className="auth-stat-value text-gradient-static">14 Days</div>
+              <div className="auth-stat-label">Free Trial</div>
             </div>
           </div>
         </div>

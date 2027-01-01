@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 let _supabase = null;
 function getSupabase() {
@@ -31,15 +32,14 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
     const supabase = getSupabase();
-
-    // Ensure tables exist
-    await ensureTables(supabase);
 
     const { data, error } = await supabase
       .from("customer_segments")
       .select("*")
-      .eq("account_id", user.id)
+      .eq("account_id", acctId)
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -77,13 +77,14 @@ export async function POST(req) {
       return NextResponse.json({ error: "Segment name is required" }, { status: 400 });
     }
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
     const supabase = getSupabase();
-    await ensureTables(supabase);
 
     const { data, error } = await supabase
       .from("customer_segments")
       .insert({
-        account_id: user.id,
+        account_id: acctId,
         name: name.trim(),
         description: description || null,
         color: color || "#5865F2",
@@ -101,7 +102,7 @@ export async function POST(req) {
 
     // Auto-compute customer count
     if (data.is_dynamic && data.rules && data.rules.conditions && data.rules.conditions.length > 0) {
-      const count = await computeSegmentCustomers(supabase, user.id, data.id, data.rules);
+      const count = await computeSegmentCustomers(supabase, acctId, data.id, data.rules);
       await supabase.from("customer_segments").update({ customer_count: count, last_computed_at: new Date().toISOString() }).eq("id", data.id);
       data.customer_count = count;
       data.last_computed_at = new Date().toISOString();
@@ -181,49 +182,3 @@ async function computeSegmentCustomers(supabase, accountId, segmentId, rules) {
 
   return matchingCustomers.length;
 }
-
-/**
- * Ensure customer_segments and segment_customers tables exist
- */
-async function ensureTables(supabase) {
-  const { error: testErr } = await supabase.from("customer_segments").select("id").limit(1);
-  if (testErr && (testErr.message?.includes("relation") || testErr.code === "42P01")) {
-    // Table doesn't exist, try to create via RPC
-    try {
-      await supabase.rpc("exec_sql", {
-        query: `
-          CREATE TABLE IF NOT EXISTS customer_segments (
-            id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-            account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-            name TEXT NOT NULL,
-            description TEXT,
-            color TEXT DEFAULT '#5865F2',
-            icon TEXT DEFAULT 'Users',
-            rules JSONB NOT NULL DEFAULT '{}',
-            is_dynamic BOOLEAN DEFAULT true,
-            customer_count INTEGER DEFAULT 0,
-            last_computed_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ DEFAULT NOW(),
-            updated_at TIMESTAMPTZ DEFAULT NOW()
-          );
-          CREATE TABLE IF NOT EXISTS segment_customers (
-            id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-            segment_id UUID NOT NULL REFERENCES customer_segments(id) ON DELETE CASCADE,
-            customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-            added_at TIMESTAMPTZ DEFAULT NOW(),
-            UNIQUE(segment_id, customer_id)
-          );
-          CREATE INDEX IF NOT EXISTS idx_segments_account ON customer_segments(account_id);
-          CREATE INDEX IF NOT EXISTS idx_segment_customers_segment ON segment_customers(segment_id);
-          CREATE INDEX IF NOT EXISTS idx_segment_customers_customer ON segment_customers(customer_id);
-          ALTER TABLE customer_segments ENABLE ROW LEVEL SECURITY;
-          ALTER TABLE segment_customers ENABLE ROW LEVEL SECURITY;
-        `,
-      });
-    } catch (e) {
-      console.warn("Could not auto-create segments tables:", e.message);
-    }
-  }
-}
-
-export { computeSegmentCustomers };

@@ -21,6 +21,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendMessage } from "@/lib/channels/meta";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -102,19 +103,19 @@ export async function POST(req) {
           try {
             const msg = `📦 Your order ${order.order_number} has been shipped!${carrier ? `\nCarrier: ${carrier}` : ""}${trackingNumber ? `\nTracking: ${trackingNumber}` : ""}\n\nThank you for shopping with ${account?.business_name || "us"}! 🙏`;
 
-            if (order.channel === "whatsapp") {
+            if (order.channel === "whatsapp" && account.whatsapp_access_token) {
               await sendWhatsAppMessage({
                 to: order.customers.phone,
                 message: msg,
                 phoneNumberId: account.whatsapp_phone_number_id,
-                accessToken: account.whatsapp_access_token,
+                accessToken: decryptToken(account.whatsapp_access_token),
               });
             } else if (order.channel === "instagram" && account.instagram_access_token) {
               await sendMessage({
                 recipientId: order.customers.phone, // PSID/IGSID ideally — fallback to phone
                 message: msg,
                 pageId: account.instagram_page_id,
-                accessToken: account.instagram_access_token,
+                accessToken: decryptToken(account.instagram_access_token),
               });
             }
             results.notified++;

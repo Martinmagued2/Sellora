@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { recomputeTotals, generateOrderNumber } from "@/lib/cart-utils";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _supabase = null;
 function getSupabase() {
@@ -97,7 +98,7 @@ export async function POST(req) {
               to: sub.customers.phone,
               message: msg,
               phoneNumberId: sub.accounts.whatsapp_phone_number_id,
-              accessToken: sub.accounts.whatsapp_access_token,
+              accessToken: decryptToken(sub.accounts.whatsapp_access_token),
             });
           } catch (e) { /* silent */ }
         }
@@ -109,4 +110,9 @@ export async function POST(req) {
   }
 
   return NextResponse.json({ success: true, stats, at: now });
+}
+
+// Vercel Cron invokes scheduled jobs via HTTP GET
+export async function GET(req) {
+  return POST(req);
 }

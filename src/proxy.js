@@ -1,6 +1,38 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import { checkRateLimit, rateLimitResponse, createRateLimitKey } from "@/lib/rate-limit";
+import {
+  TWO_FA_COOKIE_NAME,
+  getSessionFingerprint,
+  verifyTwoFactorSessionToken,
+} from "@/lib/two-factor-session";
+
+// API routes exempted from interactive per-session 2FA (2FA verification itself, public webhooks/widgets, cron/API-key endpoints)
+const TWO_FA_EXEMPT_API_PREFIXES = [
+  "/api/auth/2fa/verify",
+  "/api/auth/2fa/status",
+  "/api/auth/callback",
+  "/api/auth/logout",
+  "/api/webhooks/",
+  "/api/cron/",
+  "/api/health",
+  "/api/platform-reviews",
+  "/api/reviews",
+  "/api/platform-reviews",
+  "/api/csat/respond",
+  "/api/ai/website-assistant",
+  "/api/live-chat/widget",
+  "/api/widget/",
+  "/api/orders/public-checkout",
+  "/api/orders/verify-payment-screenshot",
+  "/api/store/",
+  "/api/v1/",
+];
+
+function isTwoFactorExemptApi(pathname, method) {
+  if (pathname === "/api/platform-reviews" && method !== "GET") return false;
+  return TWO_FA_EXEMPT_API_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
 
 export async function proxy(request) {
   let supabaseResponse = NextResponse.next({ request });
@@ -138,26 +170,53 @@ export async function proxy(request) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // 2FA enforcement (server-side)
-  if (user && isProtected && !is2FAVerifyPage) {
+  // 2FA enforcement (server-side, per-session signed cookie, fail-closed)
+  // Covers /dashboard, /onboarding, /admin, AND authenticated /api/* routes.
+  const isApiRoute = pathname.startsWith("/api/");
+  const requiresTwoFactorCheck =
+    Boolean(user) &&
+    !is2FAVerifyPage &&
+    (isProtected || isAdminRoute || (isApiRoute && !isTwoFactorExemptApi(pathname, method)));
+
+  if (requiresTwoFactorCheck) {
     try {
-      const { data: account } = await supabase
+      const { data: account, error: twoFaErr } = await supabase
         .from("accounts")
-        .select("totp_enabled, two_factor_verified_at")
+        .select("totp_enabled")
         .eq("id", user.id)
         .single();
 
+      if (twoFaErr) {
+        console.error("[PROXY] 2FA lookup failed (failing closed):", twoFaErr.message);
+        if (isApiRoute) {
+          return NextResponse.json({ error: "Unable to verify session security state" }, { status: 503 });
+        }
+        return NextResponse.redirect(new URL("/auth/verify-2fa", request.url));
+      }
+
       if (account?.totp_enabled) {
-        const verifiedAt = account.two_factor_verified_at;
-        const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
-        if (!verifiedAt || new Date(verifiedAt) < twelveHoursAgo) {
+        const rawCookie = request.cookies.get(TWO_FA_COOKIE_NAME)?.value;
+        const sessionFp = await getSessionFingerprint(request.cookies.getAll());
+        const sessionVerified = await verifyTwoFactorSessionToken(rawCookie, user.id, sessionFp);
+
+        if (!sessionVerified) {
+          if (isApiRoute) {
+            return NextResponse.json(
+              { error: "Two-factor authentication required for this session", code: "2FA_REQUIRED" },
+              { status: 403 }
+            );
+          }
           const verifyUrl = new URL("/auth/verify-2fa", request.url);
           verifyUrl.searchParams.set("redirectTo", pathname);
           return NextResponse.redirect(verifyUrl);
         }
       }
     } catch (err) {
-      console.warn("[PROXY] 2FA check failed:", err.message);
+      console.error("[PROXY] 2FA check threw (failing closed):", err?.message);
+      if (isApiRoute) {
+        return NextResponse.json({ error: "Unable to verify 2FA session" }, { status: 503 });
+      }
+      return NextResponse.redirect(new URL("/auth/verify-2fa", request.url));
     }
   }
 
@@ -187,7 +246,7 @@ export async function proxy(request) {
     try {
       const { data: account } = await supabase
         .from("accounts")
-        .select("totp_enabled, two_factor_verified_at")
+        .select("totp_enabled")
         .eq("id", user.id)
         .single();
 
@@ -195,9 +254,11 @@ export async function proxy(request) {
         return NextResponse.redirect(new URL("/dashboard", request.url));
       }
 
-      const verifiedAt = account.two_factor_verified_at;
-      const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
-      if (verifiedAt && new Date(verifiedAt) >= twelveHoursAgo) {
+      const rawCookie = request.cookies.get(TWO_FA_COOKIE_NAME)?.value;
+      const sessionFp = await getSessionFingerprint(request.cookies.getAll());
+      const sessionVerified = await verifyTwoFactorSessionToken(rawCookie, user.id, sessionFp);
+
+      if (sessionVerified) {
         const redirectTo = request.nextUrl.searchParams.get("redirectTo") || "/dashboard";
         if (redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
           return NextResponse.redirect(new URL(redirectTo, request.url));
@@ -205,7 +266,7 @@ export async function proxy(request) {
         return NextResponse.redirect(new URL("/dashboard", request.url));
       }
     } catch {
-      // Graceful fallback
+      // Remain on 2FA verify page on error (fail-closed)
     }
   }
 

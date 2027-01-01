@@ -57,9 +57,20 @@ export async function POST(request) {
     const { data: account } = await db.from("accounts").select("currency").eq("id", acctId).maybeSingle();
     const currency = account?.currency || "EGP";
 
-    // Resolve or create customer
-    let resolvedCustomerId = customer_id || null;
-    if (!resolvedCustomerId && (customer_name || customer_phone)) {
+    // Resolve or create customer (with strict tenant ownership check)
+    let resolvedCustomerId = null;
+    if (customer_id) {
+      const { data: ownedCustomer } = await db
+        .from("customers")
+        .select("id")
+        .eq("id", customer_id)
+        .eq("account_id", acctId)
+        .maybeSingle();
+      if (!ownedCustomer) {
+        return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+      }
+      resolvedCustomerId = ownedCustomer.id;
+    } else if (customer_name || customer_phone) {
       const { data: createdCustomer, error: custErr } = await db
         .from("customers")
         .insert({

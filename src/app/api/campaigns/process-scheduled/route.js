@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
 import { verifyAdmin } from "@/lib/admin-auth";
 
 // Service role client (lazy-initialized)
@@ -14,27 +15,34 @@ function getSupabase() {
   return _supabase;
 }
 
+function safeEqual(a, b) {
+  if (!a || !b) return false;
+  const ba = Buffer.from(String(a), "utf8");
+  const bb = Buffer.from(String(b), "utf8");
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
 /**
  * POST /api/campaigns/process-scheduled
  * Cron-ready endpoint that processes all scheduled campaigns whose scheduled_at has passed.
- * Can be called by a cron job (e.g., Vercel Cron, GitHub Actions, etc.)
- *
- * Authentication: Requires either:
- *   1. x-cron-secret header matching CRON_SECRET env var, OR
- *   2. Admin authentication via verifyAdmin
+ * Accepts Vercel Cron's Authorization: Bearer <CRON_SECRET>, x-cron-secret, or admin auth.
  */
 export async function POST(req) {
   try {
-    // ── Authentication: cron secret or admin ──
-    const cronSecret = req.headers.get("x-cron-secret");
-    const hasCronSecret = cronSecret && process.env.CRON_SECRET && cronSecret === process.env.CRON_SECRET;
+    // ── Authentication: cron secret (Bearer or header) or admin ──
+    const authHeader = req.headers.get("authorization") || "";
+    const bearerSecret = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+    const cronSecretHeader = req.headers.get("x-cron-secret") || "";
+    const expectedSecret = process.env.CRON_SECRET || "";
+    const hasCronSecret =
+      Boolean(expectedSecret) &&
+      (safeEqual(bearerSecret, expectedSecret) || safeEqual(cronSecretHeader, expectedSecret));
 
     let isAuthenticated = false;
 
     if (hasCronSecret) {
       isAuthenticated = true;
     } else {
-      // Fallback to admin auth when CRON_SECRET is not set or doesn't match
       const adminCheck = await verifyAdmin(req);
       if (adminCheck.isAdmin) {
         isAuthenticated = true;
@@ -64,22 +72,23 @@ export async function POST(req) {
       return NextResponse.json({ success: true, processed: 0, message: "No scheduled campaigns to process" });
     }
 
-    // Trigger each campaign's send
+    // Trigger each campaign's send (fix operator precedence on baseUrl)
     let processedCount = 0;
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}`
-      : "http://localhost:3000";
+    const baseUrl = (
+      process.env.NEXT_PUBLIC_APP_URL ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://www.sellorachat.com")
+    ).replace(/\/$/, "");
 
     for (const campaign of scheduledCampaigns) {
       try {
+        const sendHeaders = { "Content-Type": "application/json" };
+        if (process.env.CRON_SECRET) {
+          sendHeaders["Authorization"] = `Bearer ${process.env.CRON_SECRET}`;
+        }
         const sendRes = await fetch(`${baseUrl}/api/campaigns/send`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Use x-internal-key header instead of Authorization Bearer
-            "x-internal-key": process.env.SUPABASE_SERVICE_ROLE_KEY || "",
-          },
-          body: JSON.stringify({ campaignId: campaign.id }),
+          headers: sendHeaders,
+          body: JSON.stringify({ campaignId: campaign.id, accountId: campaign.account_id }),
         });
 
         if (sendRes.ok) {
@@ -101,4 +110,9 @@ export async function POST(req) {
     console.error("Process scheduled campaigns error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
+}
+
+// Vercel Cron invokes scheduled jobs via HTTP GET
+export async function GET(req) {
+  return POST(req);
 }

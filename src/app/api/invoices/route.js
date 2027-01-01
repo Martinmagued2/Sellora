@@ -7,6 +7,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { jsPDF } from "jspdf";
 import { getAuthUser } from "@/lib/auth-helper";
 import { resolveEffectiveAccount } from "@/lib/team-auth";
 
@@ -145,68 +146,118 @@ export async function POST(req) {
 }
 
 /**
- * Generate a simple PDF invoice using raw PDF construction.
- * This is a minimal PDF — no external library needed.
+ * Generate a valid, standards-compliant PDF invoice using jsPDF.
  */
 function generateInvoicePDF(data) {
-  const { invoiceNumber, businessName, businessEmail, customerName, customerEmail, items, subtotal, tax, discount, total, currency, dueDate, notes, createdAt } = data;
+  const {
+    invoiceNumber,
+    businessName,
+    businessEmail,
+    customerName,
+    customerEmail,
+    customerPhone,
+    items,
+    subtotal,
+    tax,
+    discount,
+    total,
+    currency,
+    dueDate,
+    notes,
+    createdAt,
+  } = data;
 
-  const dateStr = new Date(createdAt).toLocaleDateString();
-  const dueStr = dueDate ? new Date(dueDate).toLocaleDateString() : "N/A";
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const dateStr = new Date(createdAt).toLocaleDateString("en-US");
+  const dueStr = dueDate ? new Date(dueDate).toLocaleDateString("en-US") : "Upon Receipt";
 
-  // Build PDF content as text
-  let content = `INVOICE\n\n`;
-  content += `Invoice #: ${invoiceNumber}\n`;
-  content += `Date: ${dateStr}\n`;
-  content += `Due: ${dueStr}\n\n`;
-  content += `From:\n${businessName}\n${businessEmail || ""}\n\n`;
-  content += `To:\n${customerName}\n${customerEmail || ""}\n\n`;
-  content += `Items:\n`;
-  items.forEach((item, i) => {
-    content += `  ${i + 1}. ${item.name || "Item"} x${item.quantity || 1} - ${(item.price * item.quantity).toFixed(2)} ${currency}\n`;
-  });
-  content += `\nSubtotal: ${subtotal.toFixed(2)} ${currency}\n`;
-  if (tax > 0) content += `Tax: ${tax.toFixed(2)} ${currency}\n`;
-  if (discount > 0) content += `Discount: -${discount.toFixed(2)} ${currency}\n`;
-  content += `Total: ${total.toFixed(2)} ${currency}\n`;
-  if (notes) content += `\nNotes: ${notes}\n`;
+  let y = 56;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(22);
+  doc.text("INVOICE", 48, y);
 
-  // Minimal PDF structure
-  const lines = content.split("\n");
-  const pdfLines = lines.map(l => `(${l.replace(/[()\\]/g, "\\$&")}) Tj`).join(" Td 0 TD ");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text(`Invoice #: ${invoiceNumber}`, 400, y - 6);
+  doc.text(`Date: ${dateStr}`, 400, y + 8);
+  doc.text(`Due: ${dueStr}`, 400, y + 22);
 
-  const pdf = `%PDF-1.4
-1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
-endobj
-2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
-endobj
-3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
-endobj
-4 0 obj
-<< /Length ${pdfLines.length + 30} >>
-stream
-BT /F1 10 Tf 50 750 Td ${pdfLines} ET
-endstream
-endobj
-5 0 obj
-<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
-endobj
-xref
-0 6
-0000000000 65535 f 
-0000000009 00000 n 
-0000000058 00000 n 
-0000000115 00000 n 
-0000000266 00000 n 
-0000000${(300 + pdfLines.length).toString().padStart(7, "0")} 00000 n 
-trailer
-<< /Size 6 /Root 1 0 R >>
-startxref
-${400 + pdfLines.length}
-%%EOF`;
+  y += 42;
+  doc.setDrawColor(210);
+  doc.line(48, y, 548, y);
+  y += 22;
 
-  return Buffer.from(pdf, "utf-8");
+  doc.setFont("helvetica", "bold");
+  doc.text("FROM", 48, y);
+  doc.text("BILL TO", 310, y);
+  y += 14;
+
+  doc.setFont("helvetica", "normal");
+  doc.text(String(businessName || "Store"), 48, y);
+  doc.text(String(customerName || "Customer"), 310, y);
+  y += 14;
+  if (businessEmail) doc.text(String(businessEmail), 48, y);
+  if (customerEmail) doc.text(String(customerEmail), 310, y);
+  if (customerPhone) {
+    y += 14;
+    doc.text(String(customerPhone), 310, y);
+  }
+
+  y += 28;
+  doc.setFillColor(244, 245, 248);
+  doc.rect(48, y - 12, 500, 20, "F");
+  doc.setFont("helvetica", "bold");
+  doc.text("Item", 56, y + 2);
+  doc.text("Qty", 350, y + 2);
+  doc.text("Unit Price", 400, y + 2);
+  doc.text("Amount", 480, y + 2);
+
+  y += 22;
+  doc.setFont("helvetica", "normal");
+  for (const item of items) {
+    const qty = Number(item.quantity ?? item.qty ?? 1);
+    const price = Number(item.price || 0);
+    const lineTotal = price * qty;
+    doc.text(String(item.name || "Item").slice(0, 48), 56, y);
+    doc.text(String(qty), 350, y);
+    doc.text(`${price.toFixed(2)}`, 400, y);
+    doc.text(`${lineTotal.toFixed(2)} ${currency}`, 480, y);
+    y += 18;
+    if (y > 720) {
+      doc.addPage();
+      y = 56;
+    }
+  }
+
+  y += 12;
+  doc.line(340, y, 548, y);
+  y += 18;
+  doc.text(`Subtotal:`, 360, y);
+  doc.text(`${subtotal.toFixed(2)} ${currency}`, 460, y);
+  if (tax > 0) {
+    y += 16;
+    doc.text(`Tax:`, 360, y);
+    doc.text(`${tax.toFixed(2)} ${currency}`, 460, y);
+  }
+  if (discount > 0) {
+    y += 16;
+    doc.text(`Discount:`, 360, y);
+    doc.text(`-${discount.toFixed(2)} ${currency}`, 460, y);
+  }
+  y += 20;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.text(`Total:`, 360, y);
+  doc.text(`${total.toFixed(2)} ${currency}`, 460, y);
+
+  if (notes) {
+    y += 34;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    const noteLines = doc.splitTextToSize(`Notes: ${String(notes)}`, 500);
+    doc.text(noteLines, 48, y);
+  }
+
+  const arrayBuffer = doc.output("arraybuffer");
+  return Buffer.from(arrayBuffer);
 }

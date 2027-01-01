@@ -384,7 +384,7 @@ export default function SetupGuidePage() {
 
         <div style={{ marginTop: 24, textAlign: "center", paddingBottom: 40 }}>
           <p style={{ fontSize: 13, color: "var(--text-tertiary)" }}>
-            Need help? <a href="/help" style={{ color: "#7E88F5" }}>Visit Help Center</a> or <a href="mailto:support@sellora.app" style={{ color: "#7E88F5" }}>email support</a>
+            Need help? <a href="/help" style={{ color: "#7E88F5" }}>Visit Help Center</a> or <a href="mailto:support@sellorachat.com" style={{ color: "#7E88F5" }}>email support</a>
           </p>
         </div>
       </div>

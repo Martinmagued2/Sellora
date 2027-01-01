@@ -22,6 +22,10 @@ function buildProvider() {
   return null;
 }
 
+export async function GET(req) {
+  return POST(req);
+}
+
 export async function POST(req) {
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;

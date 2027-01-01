@@ -103,11 +103,23 @@ async function loadMerchantStaticData(accountId) {
     url: s.slug ? `${appUrl}/store/${s.slug}` : null,
   }));
 
+  let haggle = haggleRes?.data || null;
+  if (!haggle && stores[0]?.id) {
+    const storeHaggleRes = await Promise.resolve(
+      supabase
+        .from("social_haggle_settings")
+        .select("is_enabled, max_discount_pct, min_margin_pct, personality_style")
+        .eq("store_id", stores[0].id)
+        .maybeSingle()
+    ).catch(() => ({ data: null }));
+    haggle = storeHaggleRes?.data || null;
+  }
+
   const data = {
     account: accountRes?.data || null,
     policies: Array.isArray(policiesRes?.data) ? policiesRes.data : [],
     faqs: Array.isArray(faqsRes?.data) ? faqsRes.data : [],
-    haggle: haggleRes?.data || null,
+    haggle,
     stores,
     primaryStore: stores[0] || null,
   };

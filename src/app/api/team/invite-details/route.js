@@ -29,6 +29,16 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Invitation not found' }, { status: 404 });
     }
 
+    // SECURITY: Only the invited email recipient or the workspace owner may view invite details
+    const isInvitedRecipient =
+      user.email &&
+      invite.invited_email &&
+      user.email.toLowerCase() === invite.invited_email.toLowerCase();
+    const isOwner = user.id === invite.account_id;
+    if (!isInvitedRecipient && !isOwner) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Get the business name from the owner's account
     const { data: ownerAccount } = await db.from('accounts')
       .select('business_name')

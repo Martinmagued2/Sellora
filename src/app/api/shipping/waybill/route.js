@@ -1,9 +1,8 @@
 /**
- * POST /api/shipping/waybill?orderId=xxx
- * Generates a printable waybill (AWB) PDF with barcode + QR code
- * for Bosta/Mylerz/ARAMEX shipping labels.
- *
- * Returns: PDF file (application/pdf)
+ * GET /api/shipping/waybill?orderId=xxx (or orderIds=a,b)
+ * Generates a printable packing slip & shipping label using the merchant's real
+ * business details and the order's actual carrier tracking number (if assigned).
+ * Does NOT fabricate carrier tracking numbers or book couriers automatically.
  */
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -17,27 +16,36 @@ function admin() {
   return _admin;
 }
 
-// Simple Code128 barcode generator (SVG → used for rendering)
-function generateBarcodeSVG(data, width = 300, height = 60) {
-  // Simplified barcode — each character becomes a vertical bar pattern
-  const bars = [];
-  let x = 0;
-  const barWidth = width / (data.length * 4);
-  for (let i = 0; i < data.length; i++) {
-    const charCode = data.charCodeAt(i);
-    // Create a pattern of 4 bars per character
-    for (let j = 0; j < 4; j++) {
-      const isBlack = (charCode >> j) & 1;
-      if (isBlack) {
-        bars.push(`<rect x="${x}" y="0" width="${barWidth}" height="${height}" fill="black"/>`);
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatAddress(raw) {
+  if (!raw) return "";
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return [parsed.street || parsed.address, parsed.city, parsed.governorate || parsed.state, parsed.country]
+          .filter(Boolean)
+          .join(", ");
       }
-      x += barWidth;
+    } catch {
+      return raw;
     }
+    return raw;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-    <rect width="${width}" height="${height}" fill="white"/>
-    ${bars.join('')}
-  </svg>`;
+  if (typeof raw === "object") {
+    return [raw.street || raw.address, raw.city, raw.governorate || raw.state, raw.country]
+      .filter(Boolean)
+      .join(", ");
+  }
+  return "";
 }
 
 export async function GET(req) {
@@ -51,15 +59,17 @@ export async function GET(req) {
       return NextResponse.json({ error: "orderId or orderIds required" }, { status: 400 });
     }
 
-    const ids = orderIds.split(",").map((s) => s.trim()).filter(Boolean);
+    const ids = orderIds.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 50);
     const db = admin();
 
-    // Fetch orders
+    // Fetch orders with real items, tracking, carrier, and account_id
     const { data: orders, error } = await db
       .from("orders")
       .select(`
-        id, order_number, total, currency, status, payment_status,
-        shipping_address, customer:customers(name, phone, email)
+        id, account_id, order_number, total, currency, status, payment_status,
+        payment_method, tracking_number, shipping_carrier, carrier, items,
+        shipping_address, notes, created_at,
+        customer:customers(name, phone, email)
       `)
       .in("id", ids);
 
@@ -67,99 +77,96 @@ export async function GET(req) {
       return NextResponse.json({ error: "Orders not found" }, { status: 404 });
     }
 
-    // Verify access for all orders
-    for (const order of orders) {
-      // Need to get account_id — let's fetch it
-      const { data: fullOrder } = await db
-        .from("orders")
-        .select("account_id")
-        .eq("id", order.id)
-        .maybeSingle();
-      if (fullOrder) {
-        const hasAccess = await canAccessAccount(user, fullOrder.account_id);
-        if (!hasAccess) {
-          return NextResponse.json({ error: `Forbidden for order ${order.id}` }, { status: 403 });
-        }
+    // Verify access for every requested order and fetch real sender details
+    const accountIds = [...new Set(orders.map((o) => o.account_id).filter(Boolean))];
+    for (const acctId of accountIds) {
+      const hasAccess = await canAccessAccount(user, acctId);
+      if (!hasAccess) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }
 
-    // Generate HTML waybill page (browser can print to PDF)
-    const waybillHTML = orders.map((order, idx) => {
-      const trackingNumber = `SP${order.order_number || order.id.slice(-8).toUpperCase()}`;
-      const barcodeSVG = generateBarcodeSVG(trackingNumber);
+    const { data: accounts } = await db
+      .from("accounts")
+      .select("id, business_name, phone, country, billing_address")
+      .in("id", accountIds);
+    const accountMap = new Map((accounts || []).map((a) => [a.id, a]));
+
+    const labelHTML = orders.map((order, idx) => {
+      const sender = accountMap.get(order.account_id) || {};
       const customer = order.customer || {};
-      const address = typeof order.shipping_address === "string"
-        ? JSON.parse(order.shipping_address)
-        : order.shipping_address || {};
+      const items = Array.isArray(order.items) ? order.items : [];
+      const carrierName = order.shipping_carrier || order.carrier || "Carrier Not Assigned";
+      const realTracking = order.tracking_number || null;
+      const receiverAddress = formatAddress(order.shipping_address);
+      const senderAddress = formatAddress(sender.billing_address) || sender.country || "";
+      const isCod = order.payment_method === "cod" || order.payment_status !== "paid";
+      const itemsList = items
+        .map((it) => {
+          const qty = Number(it.quantity ?? it.qty ?? 1);
+          return `<div style="display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #ddd;">
+            <span>${escapeHtml(qty)}x ${escapeHtml(it.name || "Item")}</span>
+            <span>${escapeHtml(Number(it.price || 0).toFixed(2))} ${escapeHtml(order.currency || "EGP")}</span>
+          </div>`;
+        })
+        .join("");
 
       return `
-      <div class="waybill" style="
-        width: 100mm; height: 150mm; padding: 8mm;
+      <div class="label" style="
+        width: 100mm; min-height: 145mm; padding: 7mm;
         border: 2px solid #000; margin: ${idx > 0 ? "10mm" : "0"} auto;
         font-family: Arial, sans-serif; font-size: 11px; box-sizing: border-box;
         page-break-after: ${idx < orders.length - 1 ? "always" : "auto"};
       ">
-        <!-- Header -->
-        <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 8px;">
-          <div style="font-size: 18px; font-weight: bold;">SHIPPING WAYBILL</div>
-          <div style="font-size: 10px; color: #666;">Sellora Commerce • Express Delivery</div>
+        <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 8px;">
+          <div style="font-size: 16px; font-weight: bold;">SHIPPING LABEL &amp; PACKING SLIP</div>
+          <div style="font-size: 10px; color: #555;">Order #${escapeHtml(order.order_number || order.id.slice(-8))} • ${escapeHtml(carrierName)}</div>
         </div>
 
-        <!-- Tracking + Barcode -->
-        <div style="text-align: center; margin: 10px 0;">
-          <div style="font-size: 14px; font-weight: bold; margin-bottom: 4px;">${trackingNumber}</div>
-          <div style="display: flex; justify-content: center;">${barcodeSVG}</div>
+        <div style="border: 1px solid #000; padding: 6px; margin-bottom: 8px; text-align: center; background: #f8f8f8;">
+          <div style="font-size: 9px; color: #555; text-transform: uppercase; letter-spacing: 0.5px;">Carrier Tracking Number</div>
+          <div style="font-size: 14px; font-weight: bold; font-family: monospace; margin-top: 2px;">
+            ${realTracking ? escapeHtml(realTracking) : "Pending Carrier Assignment"}
+          </div>
         </div>
 
-        <!-- From -->
         <div style="border: 1px solid #ccc; padding: 6px; margin-bottom: 6px;">
-          <div style="font-weight: bold; font-size: 10px; color: #666; margin-bottom: 3px;">FROM (SENDER)</div>
-          <div>Sellora Store</div>
-          <div>Cairo, Egypt</div>
+          <div style="font-weight: bold; font-size: 9px; color: #666; margin-bottom: 2px;">FROM (MERCHANT)</div>
+          <div style="font-weight: bold;">${escapeHtml(sender.business_name || "Merchant Store")}</div>
+          ${sender.phone ? `<div>${escapeHtml(sender.phone)}</div>` : ""}
+          ${senderAddress ? `<div>${escapeHtml(senderAddress)}</div>` : ""}
         </div>
 
-        <!-- To -->
         <div style="border: 2px solid #000; padding: 6px; margin-bottom: 6px;">
-          <div style="font-weight: bold; font-size: 10px; color: #666; margin-bottom: 3px;">TO (RECEIVER)</div>
-          <div style="font-size: 13px; font-weight: bold;">${customer.name || "N/A"}</div>
-          <div>📞 ${customer.phone || "N/A"}</div>
-          <div>${address.street || address.address || ""} ${address.city || ""} ${address.governorate || ""}</div>
-          <div>${address.country || "Egypt"}</div>
+          <div style="font-weight: bold; font-size: 9px; color: #666; margin-bottom: 2px;">TO (RECIPIENT)</div>
+          <div style="font-size: 13px; font-weight: bold;">${escapeHtml(customer.name || "N/A")}</div>
+          <div>${escapeHtml(customer.phone || "No phone provided")}</div>
+          <div>${escapeHtml(receiverAddress || "Address not provided")}</div>
         </div>
 
-        <!-- Order Info -->
         <div style="border: 1px solid #ccc; padding: 6px; margin-bottom: 6px;">
           <div style="display: flex; justify-content: space-between;">
-            <span><strong>Order:</strong> #${order.order_number || order.id.slice(-8)}</span>
-            <span><strong>Payment:</strong> ${order.payment_status?.toUpperCase() || "N/A"}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; margin-top: 4px;">
-            <span><strong>COD Amount:</strong> ${order.payment_status === "cod" || order.payment_status !== "paid" ? `${order.total} ${order.currency}` : "PAID"}</span>
-            <span><strong>Items:</strong> ${order.items?.length || "—"}</span>
+            <span><strong>Payment:</strong> ${escapeHtml((order.payment_status || "pending").toUpperCase())}</span>
+            <span><strong>${isCod ? "Amount Due:" : "Total Paid:"}</strong> ${escapeHtml(order.total)} ${escapeHtml(order.currency || "EGP")}</span>
           </div>
         </div>
 
-        <!-- QR placeholder -->
-        <div style="text-align: center; margin-top: 10px;">
-          <div style="width: 80px; height: 80px; border: 1px solid #000; margin: 0 auto; display: flex; align-items: center; justify-content: center; font-size: 9px;">
-            QR: ${trackingNumber}
-          </div>
+        <div style="border: 1px solid #ccc; padding: 6px; margin-bottom: 6px;">
+          <div style="font-weight: bold; font-size: 9px; color: #666; margin-bottom: 4px;">ITEMS (${items.length})</div>
+          ${itemsList || '<div style="color:#777;">No itemized line items recorded</div>'}
         </div>
 
-        <!-- Footer -->
-        <div style="text-align: center; margin-top: 10px; font-size: 9px; color: #999; border-top: 1px solid #ccc; padding-top: 5px;">
-          Generated by Sellora • ${new Date().toLocaleString()}
+        <div style="text-align: center; margin-top: 8px; font-size: 9px; color: #777; border-top: 1px solid #ccc; padding-top: 4px;">
+          Printed via Sellora • ${escapeHtml(new Date().toLocaleDateString())}
         </div>
       </div>`;
     }).join("");
 
-    // Return as HTML page that triggers print
-    const html = `
-<!DOCTYPE html>
+    const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Shipping Waybills</title>
+  <title>Shipping Labels &amp; Packing Slips</title>
   <style>
     @media print {
       body { margin: 0; }
@@ -169,7 +176,7 @@ export async function GET(req) {
   </style>
 </head>
 <body>
-  ${waybillHTML}
+  ${labelHTML}
   <script>
     window.onload = function() { window.print(); };
   </script>
@@ -177,12 +184,10 @@ export async function GET(req) {
 </html>`;
 
     return new NextResponse(html, {
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-      },
+      headers: { "Content-Type": "text/html; charset=utf-8" },
     });
   } catch (e) {
     console.error("[WAYBILL] error:", e);
-    return NextResponse.json({ error: "Server error: " + e.message }, { status: 500 });
+    return NextResponse.json({ error: "Failed to generate shipping label" }, { status: 500 });
   }
 }

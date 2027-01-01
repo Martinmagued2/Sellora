@@ -23,6 +23,45 @@ import {
 import { useState, useEffect, Suspense } from "react";
 import { createClient } from "@/lib/supabase/client";
 
+const COMMON_EMAIL_DOMAIN_TYPOS = {
+  "gmail.con": "gmail.com",
+  "gmail.cmo": "gmail.com",
+  "gmail.co": "gmail.com",
+  "gmail.cm": "gmail.com",
+  "gmail.comm": "gmail.com",
+  "gmail.coom": "gmail.com",
+  "gmial.com": "gmail.com",
+  "gmal.com": "gmail.com",
+  "gamil.com": "gmail.com",
+  "gnail.com": "gmail.com",
+  "gmai.com": "gmail.com",
+  "hotmail.con": "hotmail.com",
+  "hotmial.com": "hotmail.com",
+  "hotmal.com": "hotmail.com",
+  "outlook.con": "outlook.com",
+  "outlok.com": "outlook.com",
+  "outllok.com": "outlook.com",
+  "yahoo.con": "yahoo.com",
+  "yaho.com": "yahoo.com",
+  "yahooo.com": "yahoo.com",
+  "icloud.con": "icloud.com",
+  "iclod.com": "icloud.com",
+  "live.con": "live.com",
+};
+
+function detectEmailTypo(email) {
+  const parts = String(email || "").trim().toLowerCase().split("@");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [local, domain] = parts;
+  if (COMMON_EMAIL_DOMAIN_TYPOS[domain]) {
+    return `${local}@${COMMON_EMAIL_DOMAIN_TYPOS[domain]}`;
+  }
+  if (/\.(con|cmo|ocm|xom|comm|coom)$/.test(domain)) {
+    return `${local}@${domain.replace(/\.(con|cmo|ocm|xom|comm|coom)$/, ".com")}`;
+  }
+  return null;
+}
+
 function SignupForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [passwordStrength, setPasswordStrength] = useState(0);
@@ -31,10 +70,12 @@ function SignupForm() {
   const [success, setSuccess] = useState(false);
   const [successEmail, setSuccessEmail] = useState("");
   const [refCode, setRefCode] = useState(null);
+  const [selectedPlan, setSelectedPlan] = useState(null);
+  const [selectedBilling, setSelectedBilling] = useState(null);
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  // Check for referral code in URL and localStorage
+  // Check for referral code & plan selection in URL and localStorage
   useEffect(() => {
     const refFromUrl = searchParams.get("ref");
     if (refFromUrl) {
@@ -43,6 +84,18 @@ function SignupForm() {
     } else {
       const stored = localStorage.getItem("sellora_ref_code");
       if (stored) setRefCode(stored);
+    }
+    const planFromUrl = searchParams.get("plan");
+    const billingFromUrl = searchParams.get("billing");
+    if (planFromUrl && ["starter", "professional", "business"].includes(planFromUrl.toLowerCase())) {
+      const normalized = planFromUrl.toLowerCase();
+      setSelectedPlan(normalized);
+      localStorage.setItem("sellora_selected_plan", normalized);
+    }
+    if (billingFromUrl && ["monthly", "annual"].includes(billingFromUrl.toLowerCase())) {
+      const normalizedBilling = billingFromUrl.toLowerCase();
+      setSelectedBilling(normalizedBilling);
+      localStorage.setItem("sellora_selected_billing", normalizedBilling);
     }
   }, [searchParams]);
 
@@ -65,12 +118,19 @@ function SignupForm() {
     setError("");
 
     const formData = new FormData(e.target);
-    const email = formData.get("email");
-    const password = formData.get("password");
-    const fullName = formData.get("fullName");
-    const businessName = formData.get("businessName");
-    const phone = formData.get("phone");
-    const birthDate = formData.get("birthDate");
+    const email = String(formData.get("email") || "").trim().toLowerCase();
+    const password = String(formData.get("password") || "");
+    const fullName = String(formData.get("fullName") || "").trim();
+    const businessName = String(formData.get("businessName") || "").trim();
+    const phone = String(formData.get("phone") || "").trim();
+    const birthDate = String(formData.get("birthDate") || "").trim();
+
+    const suggestedEmail = detectEmailTypo(email);
+    if (suggestedEmail) {
+      setError(`Your email looks mistyped — did you mean "${suggestedEmail}"? Please correct it so we can deliver your verification code.`);
+      setLoading(false);
+      return;
+    }
 
     if (password.length < 6) {
       setError("Password must be at least 6 characters");
@@ -79,11 +139,13 @@ function SignupForm() {
     }
 
     const supabase = createClient();
+    const emailRedirectTo = `${window.location.origin}/auth/callback`;
 
     const { data, error: signUpError } = await supabase.auth.signUp({
       email,
       password,
       options: {
+        emailRedirectTo,
         data: {
           full_name: fullName,
           business_name: businessName,
@@ -95,6 +157,14 @@ function SignupForm() {
 
     if (signUpError) {
       setError(signUpError.message);
+      setLoading(false);
+      return;
+    }
+
+    // Supabase returns a user with empty identities[] (and sends NO email)
+    // when an account with this email already exists.
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      setError("An account with this email already exists. Please sign in instead (or use Google Sign-In if you registered with Google).");
       setLoading(false);
       return;
     }
@@ -112,8 +182,6 @@ function SignupForm() {
           owner_name: fullName,
           phone: phone,
           birth_date: birthDate || null,
-          plan: "starter",
-          plan_status: "trialing",
         }, { onConflict: "id" });
 
         // Track referral if code exists
@@ -210,8 +278,6 @@ function SignupForm() {
         owner_name: verifyData.user.user_metadata?.full_name || "",
         phone: verifyData.user.user_metadata?.phone || null,
         birth_date: verifyData.user.user_metadata?.birth_date || null,
-        plan: "starter",
-        plan_status: "trialing",
       }, { onConflict: "id" });
 
       // Track referral if code exists
@@ -245,6 +311,9 @@ function SignupForm() {
     const { error: resendError } = await supabase.auth.resend({
       type: "signup",
       email: successEmail,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback`,
+      },
     });
 
     if (resendError) {
@@ -334,6 +403,18 @@ function SignupForm() {
                   Resend verification code
                 </button>
               )}
+              <div style={{ marginTop: "var(--space-sm)" }}>
+                <button
+                  type="button"
+                  onClick={() => { setSuccess(false); setOtp(""); setError(""); }}
+                  style={{
+                    background: "none", border: "none", color: "var(--text-tertiary)",
+                    fontSize: "var(--font-size-xs)", cursor: "pointer", textDecoration: "underline",
+                  }}
+                >
+                  Wrong email? Go back and edit
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -378,44 +459,33 @@ function SignupForm() {
             <div className="auth-proof-card">
               <div className="auth-proof-icon purple"><TrendingUp size={20} /></div>
               <div className="auth-proof-text">
-                Average 3x increase in orders<br />
-                <span>Our sellers grow fast with AI-powered automation</span>
+                5 Channels in One Unified Inbox<br />
+                <span>WhatsApp, Instagram, Messenger, Telegram &amp; Email</span>
               </div>
             </div>
             <div className="auth-proof-card">
               <div className="auth-proof-icon blue"><Clock size={20} /></div>
               <div className="auth-proof-text">
-                Save 4+ hours every day<br />
-                <span>Stop copy-pasting. Let AI handle repetitive work</span>
+                Always-On AI Sales &amp; Support<br />
+                <span>Stop copy-pasting. Let AI handle routine inquiries</span>
               </div>
             </div>
           </div>
 
-          {/* Testimonial */}
+          {/* Transparent Trial Note */}
           <div style={{
             padding: "var(--space-lg)", background: "rgba(255, 255, 255, 0.02)",
             border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)",
           }}>
-            <div style={{ display: "flex", gap: 3, marginBottom: "var(--space-sm)", color: "var(--accent-orange)" }}>
-              {[...Array(5)].map((_, i) => <Star key={i} size={14} fill="currentColor" />)}
+            <div style={{ fontSize: "var(--font-size-xs)", fontWeight: 700, color: "var(--accent-green)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "var(--space-xs)" }}>
+              14-Day Free Trial
             </div>
             <p style={{
               fontSize: "var(--font-size-sm)", color: "var(--text-secondary)",
-              lineHeight: 1.6, marginBottom: "var(--space-md)", fontStyle: "italic",
+              lineHeight: 1.6, margin: 0,
             }}>
-              &quot;Sellora saved me 4 hours every day. My orders went up 3x in the first month.&quot;
+              Connect your store, upload your catalog, and test Sellora with your real workflow before choosing a paid plan. No credit card required.
             </p>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-sm)" }}>
-              <div style={{
-                width: 28, height: 28, borderRadius: "50%", background: "var(--accent-gradient)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                fontSize: "10px", fontWeight: 700,
-              }}>NA</div>
-              <div>
-                <div style={{ fontSize: "var(--font-size-xs)", fontWeight: 600 }}>Nour Ahmed</div>
-                <div style={{ fontSize: "10px", color: "var(--text-tertiary)" }}>Boutique Owner, Cairo</div>
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -427,7 +497,9 @@ function SignupForm() {
         <div className="auth-card">
           <h1 className="auth-title">Create your account</h1>
           <p className="auth-subtitle">
-            Start your 14-day free trial — no credit card needed
+            {selectedPlan
+              ? `14-day free trial for ${selectedPlan.charAt(0).toUpperCase() + selectedPlan.slice(1)} (${selectedBilling || "monthly"}) — no credit card needed`
+              : "Start your 14-day free trial — no credit card needed"}
           </p>
 
           {/* Referral code indicator */}

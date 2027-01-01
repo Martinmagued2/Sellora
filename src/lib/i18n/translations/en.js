@@ -22,7 +22,7 @@ export const en = {
   hero_stat_uptime: "Uptime",
 
   // Social proof
-  social_proof_title: "Trusted by 2,500+ sellers across the Middle East",
+  social_proof_title: "Built for modern social commerce across the Middle East",
 
   // Problem
   problem_badge: "The Problem",
@@ -46,8 +46,8 @@ export const en = {
   feature_catalog_desc: "Beautiful product listings shared seamlessly across all channels. Customers browse, ask questions, and order — all in one chat.",
   feature_orders: "Order Management",
   feature_orders_desc: "Track every order from placement to delivery. Status updates sent automatically to customers across WhatsApp, Instagram & Facebook.",
-  feature_payments: "Payment Links",
-  feature_payments_desc: "Auto-send payment links via Fawry, InstaPay, Vodafone Cash, Stripe, or PayPal. Get paid instantly.",
+  feature_payments: "Payment Proof Review",
+  feature_payments_desc: "Collect InstaPay & Vodafone Cash transfer receipts in chat with AI OCR checks and one-click approval, plus Stripe billing.",
   feature_crm: "Customer CRM",
   feature_crm_desc: "Unified inbox for all channels. Track repeat buyers, purchase history, and preferences across WhatsApp, Instagram & Facebook.",
   feature_campaigns: "Broadcast Campaigns",
@@ -82,9 +82,9 @@ export const en = {
   pricing_most_popular: "MOST POPULAR",
 
   // Testimonials
-  testimonials_badge: "Loved by Sellers",
-  testimonials_title: "Don't take our word for it",
-  testimonials_subtitle: "See why thousands of sellers across the Middle East trust Sellora to grow their business.",
+  testimonials_badge: "Merchant Reviews",
+  testimonials_title: "Real feedback from real stores",
+  testimonials_subtitle: "Read verified reviews from merchants running their social commerce on Sellora.",
 
   // FAQ
   faq_badge: "FAQ",
@@ -95,12 +95,12 @@ export const en = {
   cta_title_1: "Ready to",
   cta_title_2: "automate",
   cta_title_3: "your sales?",
-  cta_subtitle: "Join 2,500+ sellers who stopped missing messages and started scaling their business with Sellora.",
+  cta_subtitle: "Start organizing every DM, customer, and order in one intelligent workspace with Sellora.",
   cta_placeholder: "Enter your email",
   cta_button: "Get Started",
 
   // Footer
-  footer_desc: "The #1 platform for automating WhatsApp, Instagram & Facebook business messaging. Built for sellers who want to grow.",
+  footer_desc: "The operating system for social commerce across WhatsApp, Instagram, Facebook Messenger, Telegram & Email.",
   footer_product: "Product",
   footer_features: "Features",
   footer_pricing: "Pricing",

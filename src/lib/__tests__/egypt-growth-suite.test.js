@@ -16,8 +16,8 @@ vi.mock("@/lib/auth-helper", () => ({
   getAuthUser: vi.fn(async () => null),
 }));
 
+import { computeProfitabilityMetrics } from "../profitability";
 import {
-  computeProfitabilityMetrics,
   GET as profitabilityGet,
   POST as profitabilityPost,
 } from "../../app/api/profitability/route";

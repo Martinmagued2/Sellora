@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -34,22 +35,47 @@ export async function POST(req) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
     const { conversationId, customerId } = await req.json();
     const admin = getAdminClient();
+
+    if (!conversationId && !customerId) {
+      return NextResponse.json({ error: "conversationId or customerId required" }, { status: 400 });
+    }
+
+    // Verify referenced conversation/customer belongs to this workspace
+    if (conversationId) {
+      const { data: conv } = await admin
+        .from("conversations")
+        .select("id")
+        .eq("id", conversationId)
+        .eq("account_id", acctId)
+        .maybeSingle();
+      if (!conv) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+    }
+    if (customerId) {
+      const { data: cust } = await admin
+        .from("customers")
+        .select("id")
+        .eq("id", customerId)
+        .eq("account_id", acctId)
+        .maybeSingle();
+      if (!cust) return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+    }
 
     // Look up existing open cart for this conversation
     let query = admin
       .from("carts")
       .select("*")
-      .eq("account_id", user.id)
+      .eq("account_id", acctId)
       .eq("status", "open");
 
     if (conversationId) {
       query = query.eq("conversation_id", conversationId);
     } else if (customerId) {
       query = query.eq("customer_id", customerId);
-    } else {
-      return NextResponse.json({ error: "conversationId or customerId required" }, { status: 400 });
     }
 
     const { data: existing } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -60,7 +86,7 @@ export async function POST(req) {
 
     // Create a new cart
     const insertPayload = {
-      account_id: user.id,
+      account_id: acctId,
       status: "open",
       items: [],
       subtotal: 0,

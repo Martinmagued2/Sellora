@@ -48,10 +48,10 @@ const nextConfig = {
           ...(isDev
             ? []
             : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]),
-          // Disable unnecessary browser features
+          // Allow microphone on same-origin for voice recording features
           {
             key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=(), payment=(self), usb=()",
+            value: "camera=(), microphone=(self), geolocation=(), payment=(self), usb=()",
           },
           {
             key: "Content-Security-Policy",
@@ -60,6 +60,42 @@ const nextConfig = {
           // Cross-Origin isolation headers
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+        ],
+      },
+      {
+        // Allow merchant websites to embed the Sellora chat widget script
+        source: "/widget/:path*",
+        headers: [
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
+        // Allow cross-origin requests from merchant sites to public widget APIs
+        source: "/api/ai/website-assistant",
+        headers: [
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "POST, OPTIONS" },
+          { key: "Access-Control-Allow-Headers", value: "Content-Type" },
+        ],
+      },
+      {
+        source: "/api/live-chat/widget",
+        headers: [
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "GET, POST, OPTIONS" },
+          { key: "Access-Control-Allow-Headers", value: "Content-Type" },
+        ],
+      },
+      {
+        source: "/api/widget/:path*",
+        headers: [
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "GET, POST, OPTIONS" },
+          { key: "Access-Control-Allow-Headers", value: "Content-Type" },
         ],
       },
     ];

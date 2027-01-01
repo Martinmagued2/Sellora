@@ -18,7 +18,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getAuthUser } from "@/lib/auth-helper";
+import { verifyAdmin } from "@/lib/admin-auth";
 
 let _admin = null;
 function admin() {
@@ -33,13 +33,14 @@ function admin() {
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser(req);
-    if (!user) {
+    const adminCheck = await verifyAdmin(req);
+    if (!adminCheck?.isAdmin) {
       return NextResponse.json(
-        { error: "Unauthorized — please sign in then refresh this page." },
-        { status: 401 }
+        { error: "Admin access required." },
+        { status: 403 }
       );
     }
+    const user = adminCheck.user;
 
     const db = admin();
 

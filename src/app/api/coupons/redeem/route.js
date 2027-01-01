@@ -131,20 +131,30 @@ export async function POST(req) {
       }
     }
 
-    // ─── Step 3: Enforce applies_to / product_ids / categories if order_id provided ───
-    if (order_id && coupon.applies_to !== "all") {
-      const { data: order } = await supabase
+    // ─── Step 3: Fetch owned order if order_id provided & enforce applies_to / product_ids / categories ───
+    let ownedOrder = null;
+    if (order_id) {
+      const { data: order, error: orderErr } = await supabase
         .from("orders")
-        .select("items")
+        .select("id, total, subtotal, items, account_id")
         .eq("id", order_id)
-        .single();
+        .eq("account_id", accountId)
+        .maybeSingle();
 
-      if (order && Array.isArray(order.items)) {
-        const orderProductIds = order.items.map(i => i.product_id).filter(Boolean);
-        const orderCategories = [...new Set(order.items.map(i => i.category).filter(Boolean))];
+      if (orderErr || !order) {
+        return NextResponse.json(
+          { redeemed: false, error: "Order not found for this account" },
+          { status: 404 }
+        );
+      }
+      ownedOrder = order;
+
+      if (coupon.applies_to !== "all" && Array.isArray(order.items)) {
+        const orderProductIds = order.items.map((i) => i.product_id).filter(Boolean);
+        const orderCategories = [...new Set(order.items.map((i) => i.category).filter(Boolean))];
 
         if (coupon.applies_to === "specific_products" && coupon.product_ids?.length > 0) {
-          const hasMatchingProduct = orderProductIds.some(pid =>
+          const hasMatchingProduct = orderProductIds.some((pid) =>
             coupon.product_ids.includes(pid)
           );
           if (!hasMatchingProduct) {
@@ -156,7 +166,7 @@ export async function POST(req) {
         }
 
         if (coupon.applies_to === "specific_categories" && coupon.categories?.length > 0) {
-          const hasMatchingCategory = orderCategories.some(cat =>
+          const hasMatchingCategory = orderCategories.some((cat) =>
             coupon.categories.includes(cat)
           );
           if (!hasMatchingCategory) {
@@ -169,9 +179,21 @@ export async function POST(req) {
       }
     }
 
-    // ─── Step 4: Calculate discount ───
+    // ─── Step 4: Calculate discount (use authoritative DB order total when order_id is provided) ───
     let discountAmount = 0;
-    const orderTotal = order_total ? parseFloat(order_total) : 0;
+    const rawTotal = ownedOrder
+      ? parseFloat(ownedOrder.subtotal ?? ownedOrder.total ?? 0)
+      : order_total
+        ? parseFloat(order_total)
+        : 0;
+    const orderTotal = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
+
+    if (coupon.min_order_value > 0 && orderTotal > 0 && orderTotal < parseFloat(coupon.min_order_value)) {
+      return NextResponse.json({
+        redeemed: false,
+        error: `Minimum order value is ${coupon.min_order_value}. Your order total is ${orderTotal}.`,
+      });
+    }
 
     if (coupon.type === "percentage") {
       discountAmount = orderTotal * (coupon.value / 100);
@@ -201,18 +223,19 @@ export async function POST(req) {
 
     const updatedCoupon = rpcResult[0];
 
-    // ─── Step 6: Update the order with coupon info if order_id provided ───
-    if (order_id) {
+    // ─── Step 6: Update the owned order with coupon info if order_id provided ───
+    if (ownedOrder) {
       await supabase
         .from("orders")
         .update({
           coupon_id: coupon.id,
           coupon_code: coupon.code,
           discount_amount: discountAmount,
-          subtotal: orderTotal > 0 ? orderTotal + discountAmount : null,
+          subtotal: orderTotal > 0 ? orderTotal : null,
           total: orderTotal > 0 ? Math.max(0, orderTotal - discountAmount) : null,
         })
-        .eq("id", order_id);
+        .eq("id", ownedOrder.id)
+        .eq("account_id", accountId);
     }
 
     // ─── Step 7: Return success ───

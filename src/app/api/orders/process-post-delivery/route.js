@@ -20,6 +20,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendMessage } from "@/lib/channels/meta";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _supabase = null;
 function getSupabase() {
@@ -32,7 +33,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || "";
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.sellorachat.com").replace(/\/$/, "");
 
 export async function POST(req) {
   // SECURITY: Fail closed if CRON_SECRET is unset.
@@ -90,13 +91,13 @@ export async function POST(req) {
 
         const account = order.accounts;
         let sent = false;
-        if (order.channel === "whatsapp") {
+        if (order.channel === "whatsapp" && account.whatsapp_access_token) {
           try {
             await sendWhatsAppMessage({
               to: recipientId,
               message,
               phoneNumberId: account.whatsapp_phone_number_id,
-              accessToken: account.whatsapp_access_token,
+              accessToken: decryptToken(account.whatsapp_access_token),
             });
             sent = true;
           } catch (e) { console.error("[POST-DELIVERY] WA send failed:", e.message); }
@@ -106,7 +107,7 @@ export async function POST(req) {
               recipientId,
               message,
               pageId: account.instagram_page_id,
-              accessToken: account.instagram_access_token,
+              accessToken: decryptToken(account.instagram_access_token),
             });
             sent = true;
           } catch (e) { console.error("[POST-DELIVERY] IG send failed:", e.message); }
@@ -116,7 +117,7 @@ export async function POST(req) {
               recipientId,
               message,
               pageId: account.facebook_page_id,
-              accessToken: account.facebook_access_token,
+              accessToken: decryptToken(account.facebook_access_token),
             });
             sent = true;
           } catch (e) { console.error("[POST-DELIVERY] FB send failed:", e.message); }
@@ -146,7 +147,7 @@ export async function POST(req) {
     const { data: unpaidOrders } = await supabase
       .from("orders")
       .select(`
-        id, order_number, total, currency, payment_link, payment_status, channel, updated_at,
+        id, account_id, order_number, total, currency, payment_link, payment_status, channel, updated_at,
         customers(name, phone),
         accounts!inner(whatsapp_access_token, whatsapp_phone_number_id, business_name)
       `)
@@ -175,13 +176,13 @@ export async function POST(req) {
 
         const account = order.accounts;
         let sent = false;
-        if (order.channel === "whatsapp") {
+        if (order.channel === "whatsapp" && account.whatsapp_access_token) {
           try {
             await sendWhatsAppMessage({
               to: recipientId,
               message,
               phoneNumberId: account.whatsapp_phone_number_id,
-              accessToken: account.whatsapp_access_token,
+              accessToken: decryptToken(account.whatsapp_access_token),
             });
             sent = true;
           } catch (e) { /* ignore */ }
@@ -209,4 +210,9 @@ export async function POST(req) {
     console.error("[POST-DELIVERY] fatal:", err);
     return NextResponse.json({ error: "Server error", message: err.message }, { status: 500 });
   }
+}
+
+// Vercel Cron invokes scheduled jobs via HTTP GET
+export async function GET(req) {
+  return POST(req);
 }

@@ -3,8 +3,23 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const API_DOCS_MD = `Sellora provides outbound webhooks and embeddable storefront widgets so merchants and developers can connect their social commerce workspace to external tools.
+
+### 1. Outbound Webhook Subscriptions
+Configure HTTP webhook endpoints directly from **Dashboard → Webhooks** to receive signed JSON payloads for workspace events:
+- \`order.created\` & \`order.updated\`
+- \`conversation.created\` & \`conversation.escalated\`
+- \`customer.created\`
+
+### 2. Embeddable Website Chat Widget
+Embed Sellora's AI assistant on any website using the snippet provided in **Dashboard → Settings**. Conversations started on your website sync directly into your Sellora Unified Inbox.
+
+### 3. Developer Support
+For integration questions or custom webhook onboarding, email our engineering team at **[support@sellorachat.com](mailto:support@sellorachat.com)**.`;
 
 export default function Page() {
   return (
@@ -24,13 +39,13 @@ export default function Page() {
       <main className="landing-container" style={{ padding: "80px 24px" }}>
         <div style={{ maxWidth: "860px", margin: "0 auto" }}>
           <span className="designer-badge" style={{ marginBottom: "16px" }}>
-            <span className="dot" /> DEVELOPER DOCUMENTATION v2.4
+            <span className="dot" /> WEBHOOKS &amp; WIDGET INTEGRATIONS
           </span>
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
-            Sellora Developer Platform & APIs
+            Sellora Developer Documentation
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"The Sellora Developer Platform enables high-volume brands, agencies, and enterprise engineering teams to extend our social commerce operating system.\n\n### 1. Real-Time Webhook Subscriptions\nConfigure secure HTTP endpoints to receive instant JSON payloads for core commerce lifecycle events:\n- `order.created` & `order.confirmed`\n- `payment.verified` & `payment.failed`\n- `inventory.reserved` & `inventory.low_stock`\n- `conversation.deflected` & `customer.vip_tagged`\n\n### 2. External ERP & Warehouse Synchronization\nConnect Sellora directly to proprietary warehouse management systems, SAP, Oracle, or custom loyalty databases using our RESTful API endpoints.\n\nTo request API keys, sandbox testing credentials, and Swagger documentation access, contact your dedicated account manager or email our engineering team at **support@sellora.app**."}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={API_DOCS_MD} />
           </div>
           <div style={{ marginTop: "40px", textAlign: "center", display: "flex", justifyContent: "center", gap: "16px", flexWrap: "wrap" }}>
             <Link href="/signup" className="btn-designer-primary" style={{ textDecoration: "none" }}>

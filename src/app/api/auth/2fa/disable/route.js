@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyTOTP } from "@/lib/totp";
+import { getAuthUser } from "@/lib/auth-helper";
+import { clearTwoFactorCookie } from "@/lib/two-factor-session";
 
 // Lazy Supabase admin client (server-side only)
 let _supabase = null;
@@ -38,19 +40,12 @@ export async function POST(request) {
       }, { status: 400 });
     }
 
-    // Get the user from the Authorization header
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader) {
+    const user = await getAuthUser(request);
+    if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
     const supabase = getSupabase();
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Invalid authentication" }, { status: 401 });
-    }
 
     // Get the account with TOTP secret
     const { data: account, error: accountError } = await supabase
@@ -90,7 +85,9 @@ export async function POST(request) {
       })
       .eq("id", user.id);
 
-    return NextResponse.json({ disabled: true });
+    const res = NextResponse.json({ disabled: true });
+    clearTwoFactorCookie(res);
+    return res;
   } catch (err) {
     console.error("[2FA Disable] Error:", err);
     return NextResponse.json({ error: "Failed to disable 2FA" }, { status: 500 });

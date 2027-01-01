@@ -62,24 +62,8 @@ export async function GET(req) {
       );
     }
 
-    // FALLBACK: If still no records, query the most recent attempts in the
-    // whole table. This is acceptable because:
-    //   1. The endpoint requires authentication (admin or any logged-in user)
-    //   2. The diagnostic data contains no PII (no tokens, only metadata)
-    //   3. The fallback only triggers if the user lookup failed entirely
-    //   4. We only return the MOST RECENT 1 attempt (could be anyone's)
-    // This catches edge cases where neither column matches (e.g. if the
-    // migration 066 hasn't been applied yet, or RLS is doing something odd).
-    let attempt = attempts && attempts[0];
-    if (!attempt) {
-      console.warn("[DEBUG LAST-META-OAUTH] No records matched user.id=" + user.id + " — falling back to most recent attempt (any user).");
-      const { data: recentAttempts } = await db
-        .from("meta_oauth_debug")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(1);
-      attempt = recentAttempts && recentAttempts[0];
-    }
+    // SECURITY: Never fall back to another tenant's diagnostic records!
+    const attempt = attempts && attempts[0];
 
     if (!attempt) {
       return NextResponse.json({

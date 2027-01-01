@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { parseTelegramUpdate, downloadTelegramFile, answerCallbackQuery } from '@/lib/telegram';
+import crypto from 'crypto';
+import {
+  parseTelegramUpdate,
+  downloadTelegramFile,
+  answerCallbackQuery,
+  deriveTelegramWebhookSecret,
+} from '@/lib/telegram';
+import { decryptToken } from '@/lib/token-encryption';
 import { processIncomingMessage } from '@/lib/channels/processor';
 import { notify } from '@/lib/notifications';
 
@@ -8,6 +15,13 @@ let _admin = null;
 function admin() {
   if (!_admin) _admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
   return _admin;
+}
+
+function safeEqual(a, b) {
+  if (!a || !b) return false;
+  const ba = Buffer.from(String(a), 'utf8');
+  const bb = Buffer.from(String(b), 'utf8');
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
 export async function POST(req) {
@@ -20,31 +34,51 @@ export async function POST(req) {
     }
 
     const db = admin();
-
-    // Find the account by bot token — the webhook URL includes the token
-    // Actually, Telegram webhooks don't include the token in the URL.
-    // We need to find the account by looking up which bot received this.
-    // Strategy: check all accounts with telegram_connected=true and try each bot token.
-    // Better strategy: include the bot token in the webhook URL path.
-    // For now, we use a simpler approach: the webhook URL is /api/webhooks/telegram?token=<bot_token>
-
     const url = new URL(req.url);
-    const botToken = url.searchParams.get('token');
+    const accountParam = url.searchParams.get('account');
+    const legacyTokenParam = url.searchParams.get('token');
+    const headerSecret = req.headers.get('x-telegram-bot-api-secret-token');
 
-    if (!botToken) {
-      console.error('[TG-WEBHOOK] No bot token in URL');
-      return NextResponse.json({ ok: true });
-    }
+    let account = null;
+    let botToken = null;
 
-    // Find account by bot token
-    const { data: account } = await db.from('accounts')
-      .select('id, telegram_bot_token')
-      .eq('telegram_bot_token', botToken)
-      .eq('telegram_connected', true)
-      .maybeSingle();
+    if (accountParam) {
+      // Preferred secure path: ?account=<accountId> + verified X-Telegram-Bot-Api-Secret-Token
+      const { data: acc } = await db
+        .from('accounts')
+        .select('id, telegram_bot_token')
+        .eq('id', accountParam)
+        .eq('telegram_connected', true)
+        .maybeSingle();
 
-    if (!account) {
-      console.warn('[TG-WEBHOOK] No account found for this bot token');
+      if (!acc?.telegram_bot_token) {
+        return NextResponse.json({ ok: true });
+      }
+      const decrypted = decryptToken(acc.telegram_bot_token);
+      const expectedSecret = deriveTelegramWebhookSecret(acc.id, decrypted);
+      if (!safeEqual(headerSecret, expectedSecret)) {
+        console.warn('[TG-WEBHOOK] Invalid secret token header for account', accountParam);
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      account = acc;
+      botToken = decrypted;
+    } else if (legacyTokenParam) {
+      // Backward-compatible path for webhooks registered before secret_token migration
+      const { data: connectedAccounts } = await db
+        .from('accounts')
+        .select('id, telegram_bot_token')
+        .eq('telegram_connected', true);
+
+      const matched = (connectedAccounts || []).find(
+        (acc) => acc.telegram_bot_token && safeEqual(decryptToken(acc.telegram_bot_token), legacyTokenParam)
+      );
+      if (!matched) {
+        console.warn('[TG-WEBHOOK] No account found for legacy bot token');
+        return NextResponse.json({ ok: true });
+      }
+      account = matched;
+      botToken = legacyTokenParam;
+    } else {
       return NextResponse.json({ ok: true });
     }
 

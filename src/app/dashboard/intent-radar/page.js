@@ -6,10 +6,14 @@ import {
   CheckCircle2, ArrowRight, ShieldAlert, Sparkles, Filter, Loader2, RefreshCw
 } from 'lucide-react';
 import { createClient } from "@/lib/supabase/client";
+import { useEffectiveAccount } from "@/lib/account-context";
+import { useCurrentStore } from "@/lib/store-context";
 import { useToast } from "../components/ToastProvider";
 
 export default function IntentRadarPage() {
   const toast = useToast();
+  const { effectiveAccountId } = useEffectiveAccount();
+  const { currentStoreId } = useCurrentStore();
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeNotification, setActiveNotification] = useState(null);
@@ -19,50 +23,70 @@ export default function IntentRadarPage() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
+      const acctId = effectiveAccountId || user.id;
 
-      // 1. Fetch real Intent Sessions from DB
-      const { data: dbSessions } = await supabase
-        .from('intent_sessions')
-        .select('*')
-        .order('updated_at', { ascending: false })
-        .limit(20);
+      // 1. Fetch workspace currency & owned store IDs
+      const [{ data: acct }, { data: ownedStores }] = await Promise.all([
+        supabase.from('accounts').select('currency').eq('id', acctId).maybeSingle(),
+        supabase.from('stores').select('id').eq('account_id', acctId),
+      ]);
+      const currency = acct?.currency || 'EGP';
+      const ownedStoreIds = (ownedStores || []).map(s => s.id);
+      const targetStoreIds = currentStoreId && ownedStoreIds.includes(currentStoreId)
+        ? [currentStoreId]
+        : ownedStoreIds;
 
-      // 2. Fetch recent live open conversations for active visitor Intent scoring
+      // 2. Fetch real Intent Sessions strictly scoped to this workspace's stores
+      let dbSessions = [];
+      if (targetStoreIds.length > 0) {
+        const { data } = await supabase
+          .from('intent_sessions')
+          .select('*')
+          .in('store_id', targetStoreIds)
+          .order('updated_at', { ascending: false })
+          .limit(20);
+        dbSessions = data || [];
+      }
+
+      // 3. Fetch recent live open conversations for active visitor Intent scoring
       const { data: dbConversations } = await supabase
         .from('conversations')
         .select(`
           id, channel, status, updated_at,
           customer:customers ( id, name, phone )
         `)
-        .eq('account_id', user.id)
+        .eq('account_id', acctId)
         .order('updated_at', { ascending: false })
         .limit(10);
 
       let mergedSessions = [];
 
-      if (dbSessions && dbSessions.length > 0) {
+      if (dbSessions.length > 0) {
         mergedSessions = dbSessions.map(s => ({
           id: s.id,
+          storeId: s.store_id,
+          source: 'intent_session',
           name: s.customer_name || 'Visitor',
           page: s.current_page || '/cart',
-          cartValue: `$${s.cart_value || '0.00'}`,
+          cartValue: s.cart_value != null ? `${Number(s.cart_value).toLocaleString()} ${currency}` : '—',
           score: s.intent_score || 75,
           status: s.status || 'browsing',
           time: new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          issue: s.micro_offer_sent ? `Sent: ${s.micro_offer_sent}` : 'Active browsing intent'
+          issue: s.micro_offer_sent ? `Offer recorded: ${s.micro_offer_sent}` : 'Active browsing intent'
         }));
       }
 
       if (dbConversations && dbConversations.length > 0) {
         const convSessions = dbConversations.map(c => ({
           id: c.id,
+          source: 'conversation',
           name: c.customer?.name || 'Store Visitor',
           page: `Channel: ${c.channel || 'Live Chat'}`,
-          cartValue: '$120.00',
+          cartValue: '—',
           score: c.status === 'open' ? 85 : 50,
           status: c.status === 'open' ? 'hesitating' : 'browsing',
           time: new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          issue: `Status: ${c.status}`
+          issue: `Conversation status: ${c.status}`
         }));
         mergedSessions = [...mergedSessions, ...convSessions];
       }
@@ -79,24 +103,42 @@ export default function IntentRadarPage() {
     fetchLiveIntentSessions();
     const interval = setInterval(fetchLiveIntentSessions, 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [effectiveAccountId, currentStoreId]);
 
-  const triggerIntervention = async (sessionId, type) => {
+  const triggerIntervention = async (session, type) => {
     try {
       const supabase = createClient();
-      await supabase
-        .from('intent_sessions')
-        .update({ status: 'converted', micro_offer_sent: type, intent_score: 99 })
-        .eq('id', sessionId);
 
-      setSessions(prev => prev.map(s => {
-        if (s.id === sessionId) {
-          return { ...s, status: 'converted', score: 99, issue: `Intervention Dispatched: ${type}` };
+      if (session.source === 'conversation') {
+        // Send an actual message to the customer's conversation
+        const offerMessage =
+          type === 'Free Shipping Popup'
+            ? "Hi! We noticed you're still deciding — we'd love to offer you free shipping on your order if you'd like to check out today. Reply here to claim it!"
+            : "Hi! Still thinking about your order? Reply here and we can share a 10% discount code to help you complete your purchase today.";
+        const res = await fetch('/api/messages/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: session.id, content: offerMessage, type: 'text' }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || 'Failed to send offer message');
         }
-        return s;
-      }));
-
-      setActiveNotification(`🚀 Real intervention (${type}) dispatched to session ${sessionId.slice(0, 8)}!`);
+        setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: 'converted', issue: `Sent via chat: ${type}` } : s));
+        setActiveNotification(`Offer message (${type}) sent to ${session.name}.`);
+      } else {
+        if (!session.storeId) {
+          throw new Error('Session is not linked to a store');
+        }
+        const { error } = await supabase
+          .from('intent_sessions')
+          .update({ status: 'converted', micro_offer_sent: type, intent_score: 99 })
+          .eq('id', session.id)
+          .eq('store_id', session.storeId);
+        if (error) throw error;
+        setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: 'converted', score: 99, issue: `Offer recorded: ${type}` } : s));
+        setActiveNotification(`Micro-offer (${type}) recorded on session ${session.id.slice(0, 8)}.`);
+      }
       setTimeout(() => setActiveNotification(null), 4000);
     } catch (err) {
       toast?.error("Failed to send intervention: " + err.message);
@@ -258,13 +300,13 @@ export default function IntentRadarPage() {
                   ) : (
                     <div style={{ display: "flex", gap: "var(--space-xs)" }}>
                       <button 
-                        onClick={() => triggerIntervention(session.id, 'Free Shipping Popup')}
+                        onClick={() => triggerIntervention(session, 'Free Shipping Popup')}
                         className="btn btn-primary btn-sm"
                       >
                         Offer Free Shipping
                       </button>
                       <button 
-                        onClick={() => triggerIntervention(session.id, 'AI Dynamic Discount')}
+                        onClick={() => triggerIntervention(session, 'AI Dynamic Discount')}
                         className="btn btn-secondary btn-sm"
                       >
                         10% AI Coupon

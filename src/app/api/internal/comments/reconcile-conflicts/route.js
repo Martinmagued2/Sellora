@@ -14,7 +14,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { decryptToken } from "@/lib/token-encryption";
 import { getFacebookComment, getInstagramComment } from "@/lib/channels/meta-comments";
-import { verifyCronSecretHeader } from "../recover-leases/route";
+import { verifyCronSecretHeader } from "@/lib/cron-auth";
 
 let _supabase = null;
 function getSupabase() {

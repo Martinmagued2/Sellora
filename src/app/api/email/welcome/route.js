@@ -19,9 +19,20 @@ export async function POST(req) {
     const { email, fullName, businessName, accountId } = await req.json();
     if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 });
 
-    // Try auth — if logged in, allow.
+    const normalizedEmail = String(email).trim().toLowerCase();
+
+    // Try auth — if logged in, only allow sending to the user's own email address.
     const user = await getAuthUser(req);
-    if (!user) {
+    let resolvedAccountId = user?.id || null;
+
+    if (user) {
+      if (!user.email || user.email.toLowerCase() !== normalizedEmail) {
+        return NextResponse.json(
+          { error: 'Forbidden — can only send welcome email to your own account email' },
+          { status: 403 }
+        );
+      }
+    } else {
       // Allow if a recent signup just happened (within 5 min) for this email.
       // We verify by checking the accounts table for a recently-created row.
       const { createClient } = await import('@supabase/supabase-js');
@@ -33,7 +44,7 @@ export async function POST(req) {
       const { data: recentAccount, error } = await admin
         .from('accounts')
         .select('id, email, created_at')
-        .eq('email', email)
+        .eq('email', normalizedEmail)
         .gte('created_at', fiveMinAgo)
         .maybeSingle();
 
@@ -43,6 +54,7 @@ export async function POST(req) {
           { status: 401 }
         );
       }
+      resolvedAccountId = recentAccount.id;
     }
 
     if (!isEmailConfigured()) {
@@ -50,10 +62,10 @@ export async function POST(req) {
     }
 
     const result = await sendWelcomeEmail({
-      to: email,
-      fullName: fullName || email.split('@')[0],
+      to: normalizedEmail,
+      fullName: fullName || normalizedEmail.split('@')[0],
       businessName: businessName || 'My Store',
-      accountId: accountId || user?.id,
+      accountId: resolvedAccountId,
     });
 
     if (!result.success) {

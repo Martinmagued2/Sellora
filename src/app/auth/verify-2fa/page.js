@@ -71,9 +71,11 @@ function Verify2FAContent() {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
 
-      // SECURITY FIX: No longer sending userId in the body — server always uses JWT
+      // SECURITY FIX: No longer sending userId in the body — server extracts user from session/JWT
+      // credentials: "include" ensures the signed HttpOnly per-session 2FA cookie is stored.
       const res = await fetch("/api/auth/2fa/verify", {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { "Authorization": `Bearer ${token}` } : {}),
@@ -81,7 +83,6 @@ function Verify2FAContent() {
         body: JSON.stringify({
           code: verifyCode,
           setupVerification: false,
-          // SECURITY: userId is NO LONGER sent — server extracts from JWT
         }),
       });
 

@@ -80,14 +80,14 @@ export default function BillingPage() {
       toast.error("Only the workspace owner can manage subscription billing.");
       return;
     }
-    const normalizedPlan = planId === "professional" ? "pro" : planId;
+    const canonicalPlan = planId === "pro" ? "professional" : planId;
     if (instaPayMeta.stripeEnabled) {
       setPurchasingPlan(planId);
       try {
         const res = await fetch("/api/billing/checkout", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plan: normalizedPlan, billing_cycle: billingCycle }),
+          body: JSON.stringify({ plan: canonicalPlan, interval: billingCycle, billing_cycle: billingCycle }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed to start checkout");
@@ -103,7 +103,7 @@ export default function BillingPage() {
       return;
     }
     // Open manual InstaPay verification flow
-    setInstaPayPlan(normalizedPlan);
+    setInstaPayPlan(canonicalPlan === "professional" ? "pro" : canonicalPlan);
   };
 
   const handleSubmitInstaPay = async (e) => {
@@ -173,10 +173,11 @@ export default function BillingPage() {
     {
       name: "starter",
       price: 999,
+      annualPrice: 9588,
       currency: "EGP",
       color: "var(--accent-green)",
       features: [
-        "1 connected channel",
+        "All 5 channels (WhatsApp, IG, FB, Telegram, Email)",
         "25 products",
         "50 AI replies/day (Fast AI)",
         "100 conversations/mo",
@@ -188,11 +189,12 @@ export default function BillingPage() {
     {
       name: "professional",
       price: 2499,
+      annualPrice: 23988,
       currency: "EGP",
       color: "var(--accent-primary-light)",
       popular: true,
       features: [
-        "2 connected channels",
+        "All 5 channels (WhatsApp, IG, FB, Telegram, Email)",
         "Unlimited products",
         "500 AI replies/day (Smart AI)",
         "1,000 conversations/mo",
@@ -207,12 +209,13 @@ export default function BillingPage() {
     {
       name: "business",
       price: 5999,
+      annualPrice: 57588,
       currency: "EGP",
       color: "var(--accent-orange)",
       features: [
-        "All 3 channels",
+        "All 5 channels (WhatsApp, IG, FB, Telegram, Email)",
         "Unlimited everything",
-        "Unlimited AI (Premium GPT-4o)",
+        "Unlimited AI (Gemini 2.5 Flash)",
         "Unlimited conversations",
         "Unlimited message history",
         "Full analytics + CSV export",
@@ -334,7 +337,7 @@ export default function BillingPage() {
           }}>
             {plans.map((plan, i) => {
               const isCurrent = plan.name === currentPlanName;
-              const displayPrice = billingCycle === "annual" ? Math.round(plan.price * 12 * 0.8) : plan.price;
+              const displayPrice = billingCycle === "annual" ? plan.annualPrice : plan.price;
               return (
                 <div key={i} className="glass-card" style={{
                   padding: "var(--space-xl)",
@@ -392,7 +395,7 @@ export default function BillingPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr><td>Connected Channels</td><td>1</td><td>2</td><td>3 (All)</td></tr>
+                  <tr><td>Connected Channels</td><td>All 5</td><td>All 5</td><td>All 5</td></tr>
                   <tr><td>Products</td><td>25</td><td>✓ Unlimited</td><td>✓ Unlimited</td></tr>
                   <tr><td>AI Replies/Day</td><td>50 (Fast AI)</td><td>500 (Smart AI)</td><td>✓ Unlimited (Premium)</td></tr>
                   <tr><td>Conversations/Month</td><td>100</td><td>1,000</td><td>✓ Unlimited</td></tr>

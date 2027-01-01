@@ -22,7 +22,7 @@ export const fr = {
   hero_stat_uptime: "Disponibilité",
 
   // Social proof
-  social_proof_title: "Approuvé par plus de 2 500 vendeurs au Moyen-Orient",
+  social_proof_title: "Conçu pour le commerce social moderne au Moyen-Orient",
 
   // Problem
   problem_badge: "Le Problème",
@@ -46,8 +46,8 @@ export const fr = {
   feature_catalog_desc: "De belles fiches produits partagées sur tous les canaux. Les clients parcourent, posent des questions et commandent.",
   feature_orders: "Gestion des Commandes",
   feature_orders_desc: "Suivez chaque commande de la passation à la livraison. Mises à jour automatiques envoyées aux clients.",
-  feature_payments: "Liens de Paiement",
-  feature_payments_desc: "Envoi automatique de liens de paiement via Fawry, InstaPay, Vodafone Cash, Stripe ou PayPal.",
+  feature_payments: "Vérification de Paiement",
+  feature_payments_desc: "Collectez les reçus InstaPay et Vodafone Cash dans le chat avec analyse OCR IA et approbation en 1 clic, plus Stripe.",
   feature_crm: "CRM Clients",
   feature_crm_desc: "Boîte de réception unifiée pour tous les canaux. Suivez les acheteurs réguliers et leurs préférences.",
   feature_campaigns: "Campagnes de Diffusion",
@@ -82,9 +82,9 @@ export const fr = {
   pricing_most_popular: "LE PLUS POPULAIRE",
 
   // Testimonials
-  testimonials_badge: "Adoré par les vendeurs",
-  testimonials_title: "Ne nous croyez pas sur parole",
-  testimonials_subtitle: "Découvrez pourquoi des milliers de vendeurs au Moyen-Orient font confiance à Sellora.",
+  testimonials_badge: "Avis Marchands",
+  testimonials_title: "Retours réels de boutiques réelles",
+  testimonials_subtitle: "Découvrez les avis vérifiés de marchands qui gèrent leur commerce social avec Sellora.",
 
   // FAQ
   faq_badge: "FAQ",
@@ -95,12 +95,12 @@ export const fr = {
   cta_title_1: "Prêt à",
   cta_title_2: "automatiser",
   cta_title_3: "vos ventes ?",
-  cta_subtitle: "Rejoignez plus de 2 500 vendeurs qui ont arrêté de manquer des messages et ont commencé à développer leur business avec Sellora.",
+  cta_subtitle: "Centralisez vos messages, clients et commandes dans un seul espace intelligent avec Sellora.",
   cta_placeholder: "Entrez votre email",
   cta_button: "Commencer",
 
   // Footer
-  footer_desc: "La plateforme n°1 pour automatiser la messagerie commerciale WhatsApp, Instagram & Facebook.",
+  footer_desc: "Le système d'exploitation du commerce social sur WhatsApp, Instagram, Messenger, Telegram et Email.",
   footer_product: "Produit",
   footer_features: "Fonctionnalités",
   footer_pricing: "Tarifs",

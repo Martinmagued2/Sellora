@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import {
   Smartphone, RefreshCw, CheckCircle, XCircle, Loader2,
   Package, Upload, Trash2, ToggleLeft, ToggleRight, Eye,
-  AlertCircle, ExternalLink, Settings, ChevronRight,
+  AlertCircle, ExternalLink, Settings, ChevronRight, X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "../components/ToastProvider";
@@ -148,13 +148,17 @@ export default function WhatsAppCatalogPage() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
+        const updates = {
+          whatsapp_catalog_id: catalogId.trim() || null,
+        };
+        if (whatsappToken.trim()) {
+          updates.whatsapp_access_token = whatsappToken.trim();
+        }
         await supabase
           .from("accounts")
-          .update({
-            whatsapp_catalog_id: catalogId || null,
-            whatsapp_access_token: whatsappToken || null,
-          })
+          .update(updates)
           .eq("id", user.id);
+        setWhatsappToken("");
         setShowSettings(false);
         fetchData();
       }

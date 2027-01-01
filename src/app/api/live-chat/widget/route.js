@@ -12,6 +12,24 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Cross-Origin-Resource-Policy": "cross-origin",
+};
+
+function jsonCors(body, init = {}) {
+  return NextResponse.json(body, {
+    ...init,
+    headers: { ...CORS_HEADERS, ...(init.headers || {}) },
+  });
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
 let _adminClient = null;
 function getAdminClient() {
   if (!_adminClient) _adminClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -61,20 +79,20 @@ export async function GET(req) {
   try {
     const { searchParams } = new URL(req.url);
     const accountId = searchParams.get("account_id");
-    if (!accountId) return NextResponse.json({ error: "account_id required" }, { status: 400 });
+    if (!accountId) return jsonCors({ error: "account_id required" }, { status: 400 });
 
     const admin = getAdminClient();
     const { data: account } = await admin.from("accounts")
       .select("id, business_name, logo_url, ai_personality, live_chat_enabled")
       .eq("id", accountId).single();
-    if (!account) return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    if (!account) return jsonCors({ error: "Account not found" }, { status: 404 });
 
     // Don't expose widget config if live chat is disabled
     if (account.live_chat_enabled === false) {
-      return NextResponse.json({ error: "Live chat not enabled" }, { status: 403 });
+      return jsonCors({ error: "Live chat not enabled" }, { status: 403 });
     }
 
-    return NextResponse.json({
+    return jsonCors({
       businessName: account.business_name,
       logoUrl: account.logo_url,
       welcomeMessage: "Hi! How can we help you today?",
@@ -82,7 +100,7 @@ export async function GET(req) {
     });
   } catch (e) {
     console.error("[LIVE-CHAT-GET] error:", e.message);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+    return jsonCors({ error: "Server error" }, { status: 500 });
   }
 }
 
@@ -92,37 +110,37 @@ export async function POST(req) {
 
     // Rate limit by IP
     if (isRateLimited(ip, ipHits, WINDOW_5MIN, MAX_PER_IP_5MIN)) {
-      return NextResponse.json(
+      return jsonCors(
         { error: "Too many messages from this IP. Please try again later." },
         { status: 429 }
       );
     }
 
     const body = await req.json().catch(() => null);
-    if (!body) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    if (!body) return jsonCors({ error: "Invalid JSON" }, { status: 400 });
 
     const { account_id, visitor_id, message, customer_name, customer_email } = body;
     if (!account_id || !message) {
-      return NextResponse.json({ error: "account_id and message required" }, { status: 400 });
+      return jsonCors({ error: "account_id and message required" }, { status: 400 });
     }
 
     // Validate message length
     const trimmedMessage = String(message).trim().slice(0, 2000);
     if (!trimmedMessage) {
-      return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
+      return jsonCors({ error: "Message cannot be empty" }, { status: 400 });
     }
     const trimmedName = String(customer_name || "Website Visitor").trim().slice(0, 100);
     const trimmedEmail = customer_email ? String(customer_email).trim().slice(0, 200) : null;
 
     // Basic email format check
     if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
+      return jsonCors({ error: "Invalid email format" }, { status: 400 });
     }
 
     // Rate limit by visitor_id if provided
     if (visitor_id) {
       if (isRateLimited(visitor_id, visitorHits, WINDOW_1HOUR, MAX_PER_VISITOR_1HOUR)) {
-        return NextResponse.json(
+        return jsonCors(
           { error: "Too many messages from this visitor. Please try again later." },
           { status: 429 }
         );
@@ -137,10 +155,10 @@ export async function POST(req) {
       .eq("id", account_id)
       .maybeSingle();
     if (!account) {
-      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+      return jsonCors({ error: "Account not found" }, { status: 404 });
     }
     if (account.live_chat_enabled === false) {
-      return NextResponse.json({ error: "Live chat not enabled for this account" }, { status: 403 });
+      return jsonCors({ error: "Live chat not enabled for this account" }, { status: 403 });
     }
 
     // Find or create a live chat session
@@ -152,7 +170,7 @@ export async function POST(req) {
     }
 
     if (!session) {
-      // Create new session + customer
+      // Create new session + customer + conversation
       const { data: customer } = await admin.from("customers").insert({
         account_id, name: trimmedName, email: trimmedEmail, channel: "manual",
       }).select("*").single();
@@ -162,23 +180,41 @@ export async function POST(req) {
       }).select("*").single();
 
       const { data: newSession } = await admin.from("live_chat_sessions").insert({
-        account_id, customer_id: customer.id, customer_name: trimmedName, customer_email: trimmedEmail, visitor_id: visitor_id || crypto.randomUUID(),
-        status: "open", last_message_at: new Date().toISOString(),
+        account_id,
+        customer_id: customer.id,
+        conversation_id: conv.id,
+        customer_name: trimmedName,
+        customer_email: trimmedEmail,
+        visitor_id: visitor_id || crypto.randomUUID(),
+        status: "open",
+        last_message_at: new Date().toISOString(),
       }).select("*").single();
       session = { ...newSession, conversation_id: conv.id, customer_id: customer.id };
     } else {
-      await admin.from("live_chat_sessions").update({ last_message_at: new Date().toISOString() }).eq("id", session.id);
+      let conversationId = session.conversation_id;
+      if (!conversationId) {
+        // Backfill missing conversation_id for legacy sessions
+        const { data: conv } = await admin.from("conversations").insert({
+          account_id, customer_id: session.customer_id, channel: "manual", status: "new",
+        }).select("id").single();
+        conversationId = conv?.id;
+      }
+      await admin.from("live_chat_sessions").update({
+        conversation_id: conversationId,
+        last_message_at: new Date().toISOString(),
+      }).eq("id", session.id);
+      session = { ...session, conversation_id: conversationId };
     }
 
     // Store the message
     await admin.from("messages").insert({
-      conversation_id: session.conversation_id || session.id,
+      conversation_id: session.conversation_id,
       account_id, direction: "incoming", content: trimmedMessage, type: "text", is_ai: false,
     });
 
-    return NextResponse.json({ success: true, sessionId: session.id, visitorId: session.visitor_id });
+    return jsonCors({ success: true, sessionId: session.id, visitorId: session.visitor_id });
   } catch (e) {
     console.error("[LIVE-CHAT-POST] error:", e.message);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+    return jsonCors({ error: "Server error" }, { status: 500 });
   }
 }

@@ -59,11 +59,20 @@ export async function POST(request) {
     let authenticatedUserId = null;
     let isAdminCall = false;
 
-    // Check admin key first (server-to-server fallback)
+    // Check admin key or CRON_SECRET first (server-to-server fallback)
     const adminKey = request.headers.get("x-admin-key");
     if (adminKey && process.env.ADMIN_SECRET_KEY) {
       const bufA = Buffer.from(adminKey, "utf8");
       const bufB = Buffer.from(process.env.ADMIN_SECRET_KEY, "utf8");
+      if (bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB)) {
+        isAdminCall = true;
+      }
+    }
+    const authHeader = request.headers.get("authorization") || "";
+    if (!isAdminCall && process.env.CRON_SECRET && authHeader.startsWith("Bearer ")) {
+      const provided = authHeader.slice(7);
+      const bufA = Buffer.from(provided, "utf8");
+      const bufB = Buffer.from(process.env.CRON_SECRET, "utf8");
       if (bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB)) {
         isAdminCall = true;
       }
@@ -161,7 +170,7 @@ export async function POST(request) {
           to: phoneNumber,
           message: content,
           phoneNumberId: account.whatsapp_phone_number_id,
-          accessToken: account.whatsapp_access_token,
+          accessToken: decryptToken(account.whatsapp_access_token),
         });
       } catch (waErr) {
         console.error("[MSG-SEND] WhatsApp API error:", waErr.message);
@@ -231,7 +240,7 @@ export async function POST(request) {
       try {
         console.log(`[MSG-SEND] Telegram send to chatId: ${chatId}`);
         sendResult = await sendTelegramMessage({
-          botToken: account.telegram_bot_token,
+          botToken: decryptToken(account.telegram_bot_token),
           chatId,
           text: content,
         });

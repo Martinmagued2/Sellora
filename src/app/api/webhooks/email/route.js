@@ -99,23 +99,24 @@ export async function POST(req) {
       .eq('email_channel_enabled', true)
       .maybeSingle();
 
-    if (!account) {
-      // Try to find by matching the `to` address to any account's email_inbound_address
-      const { data: accounts } = await db.from('accounts')
+    let resolvedAccount = account;
+    if (!resolvedAccount) {
+      // Fallback case-insensitive match across enabled email accounts
+      const { data: allEmailAccounts } = await db.from('accounts')
         .select('id, email_channel_enabled, email_inbound_address')
         .eq('email_channel_enabled', true);
 
-      const matched = (accounts || []).find(a =>
+      resolvedAccount = (allEmailAccounts || []).find(a =>
         a.email_inbound_address?.toLowerCase() === to?.toLowerCase()
-      );
+      ) || null;
 
-      if (!matched) {
+      if (!resolvedAccount) {
         console.warn('[EMAIL-WEBHOOK] No account found for:', to);
         return NextResponse.json({ ok: true });
       }
     }
 
-    const accountId = account?.id || (accounts?.find(a => a.email_inbound_address?.toLowerCase() === to?.toLowerCase())?.id);
+    const accountId = resolvedAccount?.id;
     if (!accountId) return NextResponse.json({ ok: true });
 
     // Extract media URLs from attachments

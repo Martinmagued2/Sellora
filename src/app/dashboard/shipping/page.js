@@ -46,160 +46,6 @@ const FILTER_TABS = [
   { key: "exception", label: "Exception" },
 ];
 
-// Demo shipments for demo mode
-const DEMO_SHIPMENTS = [
-  {
-    id: "demo-1",
-    tracking_number: "ARA-2026-8743210",
-    carrier: "Aramex",
-    carrier_code: "aramex",
-    status: "in_transit",
-    title: "ORD-2026-0042",
-    order_id: null,
-    estimated_delivery: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
-    last_checked_at: new Date().toISOString(),
-    auto_track: true,
-    created_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-    checkpoints: [
-      {
-        location: "Cairo, Egypt",
-        message: "Delivered - signed by recipient",
-        tag: "delivered",
-        checkpoint_time: new Date(Date.now() - 1 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Alexandria, Egypt",
-        message: "In transit - departed sorting facility",
-        tag: "in_transit",
-        checkpoint_time: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Cairo, Egypt",
-        message: "Package picked up by carrier",
-        tag: "info_received",
-        checkpoint_time: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Cairo, Egypt",
-        message: "Shipment information received",
-        tag: "pending",
-        checkpoint_time: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: "demo-2",
-    tracking_number: "DHL-9284-7361",
-    carrier: "DHL Express",
-    carrier_code: "dhl",
-    status: "out_for_delivery",
-    title: "ORD-2026-0055",
-    order_id: null,
-    estimated_delivery: new Date(Date.now() + 0.5 * 24 * 60 * 60 * 1000).toISOString(),
-    last_checked_at: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-    auto_track: true,
-    created_at: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-    checkpoints: [
-      {
-        location: "Dubai, UAE",
-        message: "Out for delivery - with local courier",
-        tag: "out_for_delivery",
-        checkpoint_time: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Dubai, UAE",
-        message: "Arrived at delivery center",
-        tag: "in_transit",
-        checkpoint_time: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Frankfurt, Germany",
-        message: "In transit - departed hub",
-        tag: "in_transit",
-        checkpoint_time: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "London, UK",
-        message: "Package picked up",
-        tag: "info_received",
-        checkpoint_time: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: "demo-3",
-    tracking_number: "FDX-4820-9917-3356",
-    carrier: "FedEx",
-    carrier_code: "fedex",
-    status: "delivered",
-    title: "ORD-2026-0038",
-    order_id: null,
-    estimated_delivery: null,
-    last_checked_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    auto_track: true,
-    created_at: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    checkpoints: [
-      {
-        location: "New York, USA",
-        message: "Delivered - left at front door",
-        tag: "delivered",
-        checkpoint_time: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "New York, USA",
-        message: "Out for delivery",
-        tag: "out_for_delivery",
-        checkpoint_time: new Date(Date.now() - 2.2 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Memphis, USA",
-        message: "In transit - departed hub",
-        tag: "in_transit",
-        checkpoint_time: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Singapore",
-        message: "Package picked up",
-        tag: "info_received",
-        checkpoint_time: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: "demo-4",
-    tracking_number: "UPS-1Z999AA10",
-    carrier: "UPS",
-    carrier_code: "ups",
-    status: "exception",
-    title: "ORD-2026-0061",
-    order_id: null,
-    estimated_delivery: null,
-    last_checked_at: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-    auto_track: true,
-    created_at: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(),
-    checkpoints: [
-      {
-        location: "Istanbul, Turkey",
-        message: "Exception - delivery attempt failed, recipient not available",
-        tag: "exception",
-        checkpoint_time: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Istanbul, Turkey",
-        message: "Out for delivery",
-        tag: "out_for_delivery",
-        checkpoint_time: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        location: "Istanbul, Turkey",
-        message: "Arrived at local facility",
-        tag: "in_transit",
-        checkpoint_time: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ],
-  },
-];
-
 export default function ShippingPage() {
   
   const confirmAction = useConfirm();
@@ -283,20 +129,11 @@ export default function ShippingPage() {
 
       if (!error && data) {
         setShipments(data);
-        // If no shipments and no API key, use demo data
-        if (data.length === 0 && !config.connected) {
-          setIsDemo(true);
-          setShipments(DEMO_SHIPMENTS);
-        }
-      } else if (!config.connected) {
-        setIsDemo(true);
-        setShipments(DEMO_SHIPMENTS);
+      } else {
+        setShipments([]);
       }
     } catch (err) {
-      if (!config.connected) {
-        setIsDemo(true);
-        setShipments(DEMO_SHIPMENTS);
-      }
+      setShipments([]);
     }
     setLoading(false);
   }, [config.connected, currentStoreId]);
@@ -404,6 +241,8 @@ export default function ShippingPage() {
         if (viewingShipment?.id === shipment.id) {
           setViewingShipment(data.tracking);
         }
+      } else if (data.error) {
+        toast.warning(data.error);
       }
     } catch (err) {
       console.error("Refresh error:", err);
@@ -521,13 +360,13 @@ export default function ShippingPage() {
 
   return (
     <>
-      {/* Demo Mode Banner */}
+      {/* AfterShip Not Connected Banner */}
       {isDemo && (
         <div className="shipping-demo-banner">
           <div className="shipping-demo-banner-content">
             <Info size={16} />
             <span>
-              Running in <strong>demo mode</strong>. Connect AfterShip for live tracking data.
+              AfterShip is not connected yet. Connect your <strong>AfterShip API key</strong> below to fetch live carrier tracking updates.
             </span>
           </div>
           <button
@@ -535,7 +374,7 @@ export default function ShippingPage() {
             style={{ background: "rgba(0, 210, 255, 0.15)", color: "var(--accent-secondary)", border: "1px solid rgba(0, 210, 255, 0.3)" }}
             onClick={() => document.getElementById("shipping-config-section")?.scrollIntoView({ behavior: "smooth" })}
           >
-            Connect Now
+            Connect AfterShip
           </button>
         </div>
       )}

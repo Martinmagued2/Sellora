@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyTOTP, generateBackupCodes, decryptSecret } from "@/lib/totp";
+import { verifyTOTP, generateBackupCodes } from "@/lib/totp";
+import { getAuthUser } from "@/lib/auth-helper";
+import {
+  TWO_FA_COOKIE_NAME,
+  createTwoFactorSessionToken,
+  getSessionFingerprint,
+  getTwoFactorCookieOptions,
+} from "@/lib/two-factor-session";
 import crypto from "crypto";
 
 // Lazy Supabase admin client (server-side only)
@@ -38,21 +45,23 @@ export async function POST(request) {
       return NextResponse.json({ error: "Code is required" }, { status: 400 });
     }
 
-    // SECURITY: Always require authentication via Authorization header
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader) {
+    // SECURITY: Always require authenticated user via Bearer token or session cookie
+    const user = await getAuthUser(request);
+    if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
     const supabase = getSupabase();
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "Invalid authentication" }, { status: 401 });
-    }
-
     const targetUserId = user.id;
+    const sessionFp = await getSessionFingerprint(request.cookies?.getAll?.() || []);
+
+    const attachTwoFactorCookie = async (response) => {
+      const signed = await createTwoFactorSessionToken(targetUserId, sessionFp);
+      if (signed) {
+        response.cookies.set(TWO_FA_COOKIE_NAME, signed, getTwoFactorCookieOptions());
+      }
+      return response;
+    };
 
     // Get the account with TOTP secret (do NOT expose secret to client)
     const { data: account, error: accountError } = await supabase
@@ -96,7 +105,9 @@ export async function POST(request) {
           })
           .eq("id", targetUserId);
 
-        return NextResponse.json({ verified: true, method: "backup_code" });
+        return await attachTwoFactorCookie(
+          NextResponse.json({ verified: true, method: "backup_code" })
+        );
       }
       return NextResponse.json({ error: "Invalid backup code" }, { status: 400 });
     }
@@ -125,20 +136,22 @@ export async function POST(request) {
         .update(updateData)
         .eq("id", targetUserId);
 
-      return NextResponse.json({
-        verified: true,
-        enabled: true,
-        backupCodes,
-      });
+      return await attachTwoFactorCookie(
+        NextResponse.json({
+          verified: true,
+          enabled: true,
+          backupCodes,
+        })
+      );
     }
 
-    // For login verification, update replay protection + 2FA verified timestamp
+    // For login verification, update replay protection + issue per-session 2FA cookie
     await supabase
       .from("accounts")
       .update(updateData)
       .eq("id", targetUserId);
 
-    return NextResponse.json({ verified: true });
+    return await attachTwoFactorCookie(NextResponse.json({ verified: true }));
   } catch (err) {
     console.error("[2FA Verify] Error:", err);
     return NextResponse.json({ error: "Verification failed" }, { status: 500 });

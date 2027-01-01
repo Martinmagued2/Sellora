@@ -20,6 +20,16 @@ function admin() {
   return _admin;
 }
 
+function internalHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (process.env.CRON_SECRET) h['Authorization'] = `Bearer ${process.env.CRON_SECRET}`;
+  return h;
+}
+
+export async function GET(req) {
+  return POST(req);
+}
+
 export async function POST(req) {
   // Auth: CRON_SECRET
   const authHeader = req.headers.get('authorization');
@@ -212,9 +222,9 @@ async function processWinBack(db, account) {
 
     // Send the message
     try {
-      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
+      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: internalHeaders(),
         body: JSON.stringify({
           conversationId: conversation.id,
           content: message,
@@ -296,9 +306,9 @@ async function processBackInStock(db, account) {
 
     // Send the message
     try {
-      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
+      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: internalHeaders(),
         body: JSON.stringify({
           conversationId,
           content: message,
@@ -385,9 +395,9 @@ async function processUpsell(db, account) {
     if (!conversation) continue;
 
     try {
-      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
+      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: internalHeaders(),
         body: JSON.stringify({
           conversationId: conversation.id,
           content: message,
@@ -463,9 +473,9 @@ async function processPaymentRecovery(db, account) {
     if (!conversation) continue;
 
     try {
-      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
+      const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: internalHeaders(),
         body: JSON.stringify({
           conversationId: conversation.id,
           content: message,
@@ -538,9 +548,9 @@ async function processVIP(db, account) {
     let welcomeSentAt = null;
     if (conversation) {
       try {
-        const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
+        const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: internalHeaders(),
           body: JSON.stringify({
             conversationId: conversation.id,
             content: message,

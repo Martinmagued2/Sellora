@@ -271,7 +271,7 @@ export async function POST(req) {
         let pendingReviews = 0;
         try {
           const { count: rc } = await supabase
-            .from("reviews")
+            .from("product_reviews")
             .select("*", { count: "exact", head: true })
             .eq("account_id", account.id)
             .eq("status", "pending");
@@ -471,4 +471,9 @@ export async function POST(req) {
     console.error("[WEEKLY] fatal:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
+}
+
+// Vercel Cron invokes scheduled jobs via HTTP GET
+export async function GET(req) {
+  return POST(req);
 }

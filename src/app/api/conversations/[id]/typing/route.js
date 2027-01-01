@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuthUser } from '@/lib/auth-helper';
+import { resolveEffectiveAccount } from '@/lib/team-auth';
 
 let _admin = null;
 function admin() {
@@ -15,15 +16,27 @@ export async function POST(req, { params }) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { id: conversationId } = params;
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
+    const { id: conversationId } = await params;
     const { isTyping, isCustomer = false } = await req.json();
 
     const db = admin();
 
+    // Verify conversation belongs to this workspace
+    const { data: conv } = await db
+      .from('conversations')
+      .select('id')
+      .eq('id', conversationId)
+      .eq('account_id', acctId)
+      .maybeSingle();
+    if (!conv) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+
     if (isTyping) {
       // Insert a typing indicator (will auto-expire via query filter)
       await db.from('typing_indicators').upsert({
-        account_id: user.id,
+        account_id: acctId,
         conversation_id: conversationId,
         user_id: user.id,
         is_customer: isCustomer,
@@ -50,20 +63,35 @@ export async function GET(req, { params }) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { id: conversationId } = params;
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
+    const { id: conversationId } = await params;
     const db = admin();
+
+    // Verify conversation belongs to this workspace
+    const { data: conv } = await db
+      .from('conversations')
+      .select('id')
+      .eq('id', conversationId)
+      .eq('account_id', acctId)
+      .maybeSingle();
+    if (!conv) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
 
     // Get typing indicators from last 5 seconds
     const fiveSecondsAgo = new Date(Date.now() - 5000).toISOString();
     const { data: typers } = await db.from('typing_indicators')
       .select('is_customer, is_team_member, created_at')
       .eq('conversation_id', conversationId)
+      .eq('account_id', acctId)
       .gte('created_at', fiveSecondsAgo);
 
-    // Clean up old indicators
+    // Clean up old indicators for THIS conversation only
     await db.from('typing_indicators')
-      .lt('created_at', fiveSecondsAgo)
-      .delete();
+      .delete()
+      .eq('conversation_id', conversationId)
+      .eq('account_id', acctId)
+      .lt('created_at', fiveSecondsAgo);
 
     return NextResponse.json({
       typers: typers || [],

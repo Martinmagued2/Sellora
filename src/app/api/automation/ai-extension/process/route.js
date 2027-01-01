@@ -10,6 +10,16 @@ function admin() {
   return _admin;
 }
 
+function internalHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (process.env.CRON_SECRET) h['Authorization'] = `Bearer ${process.env.CRON_SECRET}`;
+  return h;
+}
+
+export async function GET(req) {
+  return POST(req);
+}
+
 export async function POST(req) {
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
@@ -87,8 +97,8 @@ export async function POST(req) {
 
             if (conv) {
               try {
-                const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+                  method: 'POST', headers: internalHeaders(),
                   body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
                 });
                 if (sendRes.ok) {
@@ -147,7 +157,7 @@ export async function POST(req) {
           if (count < 1) continue;
           const [nameA, nameB] = key.split('|');
           const prodA = productMap.get(nameA);
-          prodB = productMap.get(nameB);
+          const prodB = productMap.get(nameB);
           if (!prodA || !prodB) continue;
 
           const { error } = await db.from('product_recommendations')

@@ -65,6 +65,11 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  const adminCheck = await verifyAdmin(req);
+  if (!adminCheck?.isAdmin) {
+    return Response.json({ error: "Admin access required" }, { status: 403 });
+  }
+
   const results = {
     timestamp: new Date().toISOString(),
     env_check: {},

@@ -8,13 +8,38 @@
  *   4. Replies are sent via sendTelegramMessage()
  */
 
+import crypto from "crypto";
+
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 
-export async function setupTelegramWebhook({ botToken, webhookUrl }) {
+/**
+ * Derive a deterministic per-account webhook secret token (valid for Telegram's
+ * secret_token header: 1-256 chars of A-Z, a-z, 0-9, _ and -).
+ */
+export function deriveTelegramWebhookSecret(accountId, botToken) {
+  const secretKey =
+    process.env.TOKEN_ENCRYPTION_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    "sellora-telegram-webhook-fallback";
+  return crypto
+    .createHmac("sha256", secretKey)
+    .update(`tg-webhook:${accountId}:${botToken}`)
+    .digest("hex");
+}
+
+export async function setupTelegramWebhook({ botToken, webhookUrl, secretToken }) {
+  const payload = {
+    url: webhookUrl,
+    allowed_updates: ["message", "callback_query"],
+    drop_pending_updates: true,
+  };
+  if (secretToken) {
+    payload.secret_token = secretToken;
+  }
   const res = await fetch(`${TELEGRAM_API_BASE}/bot${botToken}/setWebhook`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: webhookUrl, allowed_updates: ["message", "callback_query"], drop_pending_updates: true }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
   if (!data.ok) throw new Error(data.description || "Failed to set webhook");

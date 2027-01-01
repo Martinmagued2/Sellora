@@ -387,13 +387,13 @@ function SVGDotPattern() {
    ============================================ */
 function BrandMarquee() {
   const integrations = [
-    "WhatsApp Business API", "Shopify Storefront", "Paymob Direct Webhooks", "InstaPay Egypt",
-    "Fawry Invoicing", "Vodafone Cash", "Strict Data Isolation", "Supabase RLS",
-    "Autonomous Reasoning Engine", "Sub-Second Dialect NLP"
+    "WhatsApp Business API", "Instagram Business DMs", "Facebook Messenger", "Telegram Bot API",
+    "Inbound Email", "Shopify Storefront Sync", "InstaPay & Vodafone Cash", "Stripe Billing",
+    "AfterShip Tracking", "Supabase Row-Level Security"
   ];
   const certs = [
-    "2FA SERVER ENFORCEMENT", "ENTERPRISE ROW-LEVEL SECURITY", "DIRECT BANKING WEBHOOKS",
-    "SUB-SECOND NLP ROUTING", "REAL-TIME DATA SYNCHRONIZATION", "ZERO HUMAN DELAY"
+    "OPTIONAL TOTP 2FA PROTECTION", "ENTERPRISE ROW-LEVEL SECURITY", "HMAC WEBHOOK VERIFICATION",
+    "MULTI-CHANNEL UNIFIED INBOX", "REAL-TIME CATALOG SYNC", "AI PAYMENT PROOF OCR"
   ];
   const doubledIntegrations = [...integrations, ...integrations];
   const doubledCerts = [...certs, ...certs];
@@ -466,40 +466,31 @@ export default function Home() {
     return () => { window.removeEventListener("mousemove", h); window.removeEventListener("mouseleave", l); };
   }, []);
 
-  const features = [
-    { icon: <Bot size={24} />, color: "purple", title: "AI Auto-Replies", desc: "Instant, intelligent responses across WhatsApp, Instagram & Facebook DMs in Arabic & English. Never miss a sale — even at 3 AM." },
-    { icon: <Package size={24} />, color: "blue", title: "Product Catalog", desc: "Beautiful product listings shared seamlessly across all channels. Customers browse, ask questions, and order — all in one chat." },
-    { icon: <ShoppingBag size={24} />, color: "green", title: "Order Management", desc: "Track every order from placement to delivery. Status updates sent automatically to customers across all platforms." },
-    { icon: <CreditCard size={24} />, color: "orange", title: "Payment Links", desc: "Auto-send payment links via Fawry, InstaPay, Vodafone Cash, Stripe, or PayPal. Get paid instantly." },
-    { icon: <Users size={24} />, color: "pink", title: "Customer CRM", desc: "Unified inbox for all channels. Track repeat buyers, purchase history, and preferences across all platforms." },
-    { icon: <Megaphone size={24} />, color: "red", title: "Broadcast Campaigns", desc: "Send targeted promotions to customer segments across all platforms. New product? Flash sale? Reach thousands in one click." },
-  ];
-
   const aiCapabilities = [
-    { icon: <Zap size={28} />, title: "Instant Replies", desc: "AI responds in under 2 seconds, 24/7, in any language your customers speak." },
-    { icon: <Target size={28} />, title: "Lead Qualification", desc: "Automatically identifies hot leads and prioritizes them for conversion." },
-    { icon: <Headphones size={28} />, title: "Customer Support", desc: "Handles FAQs, complaints, and returns autonomously with empathy and accuracy." },
-    { icon: <Sparkles size={28} />, title: "Product Recommendations", desc: "Suggests products based on customer preferences and browsing history." },
-    { icon: <Calendar size={28} />, title: "Appointment Booking", desc: "Schedules calls, demos, and pickups directly in the chat conversation." },
-    { icon: <TrendingUp size={28} />, title: "Sales Automation", desc: "From inquiry to payment — the entire sales funnel runs on autopilot." },
-    { icon: <BarChart3 size={28} />, title: "Analytics", desc: "Track response times, conversion rates, revenue, and AI performance." },
+    { icon: <Zap size={28} />, title: "Instant Replies", desc: "AI responds in seconds, 24/7, in Arabic (including Egyptian dialect), English, or French." },
+    { icon: <Target size={28} />, title: "Lead Qualification", desc: "Identifies buying intent across conversations and highlights hot opportunities." },
+    { icon: <Headphones size={28} />, title: "Customer Support", desc: "Answers FAQs, policies, and order inquiries using your store's own knowledge base, escalating complex cases to humans." },
+    { icon: <Sparkles size={28} />, title: "Product Recommendations", desc: "Suggests in-stock products based on customer preferences, conversation context, and order history." },
+    { icon: <CreditCard size={28} />, title: "Payment Proof Review", desc: "Collects InstaPay & Vodafone Cash transfer screenshots in chat, runs AI OCR checks, and lets you approve with one click." },
+    { icon: <TrendingUp size={28} />, title: "Order Capture", desc: "Builds multi-item carts, applies valid coupons, and logs orders directly into your workspace." },
+    { icon: <BarChart3 size={28} />, title: "Analytics & CRM", desc: "Track response times, revenue, customer lifetime value, and AI deflection in one dashboard." },
   ];
 
   const pricingPlans = [
     { tier: "STARTER", name: "Starter", desc: "Perfect for solo sellers launching automated social commerce", price: isAnnual ? 799 : 999, features: ["All 5 connected channels (WA, IG, FB, TG, Email)", "1 Shopify store connection", "25 catalog products", "50 automated replies/day (Fast Response Engine)", "100 conversations/mo", "30-day message history", "Basic analytics dashboard", "Email support"], cta: "Start Free Trial", featured: false },
     { tier: "MOST POPULAR", name: "Professional", desc: "For growing e-commerce brands scaling social revenue", price: isAnnual ? 1999 : 2499, features: ["All 5 connected channels (WA, IG, FB, TG, Email)", "3 Shopify store connections", "Unlimited catalog products", "500 automated replies/day (Smart Reasoning Engine)", "1,000 conversations/mo", "6-month message history", "Full analytics dashboard + Webhooks", "3 team seats", "5 broadcast campaigns/mo", "Priority email support"], cta: "Start Free Trial", featured: true },
-    { tier: "BUSINESS", name: "Business", desc: "For teams managing multiple stores and high DM volume", price: isAnnual ? 4799 : 5999, features: ["All 5 connected channels (WA, IG, FB, TG, Email)", "Unlimited Shopify stores", "Unlimited catalog products", "Unlimited automated replies (Advanced Multi-Agent Engine)", "Unlimited conversations", "Unlimited message history", "Full analytics + CSV export + Webhooks", "Unlimited team seats", "Unlimited broadcast campaigns", "Dedicated account manager"], cta: "Contact Sales", featured: false },
+    { tier: "BUSINESS", name: "Business", desc: "For teams managing multiple stores and high DM volume", price: isAnnual ? 4799 : 5999, features: ["All 5 connected channels (WA, IG, FB, TG, Email)", "Unlimited Shopify stores", "Unlimited catalog products", "Unlimited automated replies (Gemini 2.5 Flash)", "Unlimited conversations", "Unlimited message history", "Full analytics + CSV export + Webhooks", "Unlimited team seats", "Unlimited broadcast campaigns", "Dedicated support"], cta: "Contact Sales", ctaHref: "mailto:support@sellorachat.com?subject=Sellora%20Business%20Plan", featured: false },
   ];
 
 
 
   const faqs = [
-    { q: "Do I need a WhatsApp Business API account?", a: "We help you set everything up! When you sign up, we guide you through connecting your WhatsApp Business number. The process takes about 10 minutes. You'll need a Meta Business account (free) and a dedicated phone number." },
-    { q: "Does it work with regular WhatsApp or Instagram?", a: "Sellora works with the WhatsApp Business API, Instagram Business, and Facebook Messenger. We support all three platforms from a single unified dashboard." },
-    { q: "Can the AI reply in Arabic?", a: "Absolutely! Our AI is fluent in both Arabic and English, and can switch between languages automatically. It also understands Egyptian dialect, Gulf Arabic, and formal Arabic." },
-    { q: "What payment methods are supported?", a: "We support Fawry, InstaPay, Vodafone Cash, Orange Cash for Egypt. For international customers: Stripe, PayPal, and bank transfers." },
+    { q: "Do I need a WhatsApp Business API account?", a: "We guide you through connecting your WhatsApp Business API number, Instagram Business account, Facebook Page, Telegram Bot, or Email directly from Settings. For WhatsApp, you'll need a free Meta Business account and a dedicated phone number." },
+    { q: "Which messaging channels does Sellora support?", a: "Sellora supports all 5 channels from a single unified inbox: WhatsApp Business API, Instagram Business DMs, Facebook Messenger, Telegram Bots, and inbound Email." },
+    { q: "Can the AI reply in Arabic?", a: "Absolutely! Our AI is fluent in Arabic, English, and French, and switches languages automatically — including Egyptian dialect, Gulf Arabic, and Modern Standard Arabic." },
+    { q: "What payment methods are supported?", a: "For merchant store orders, Sellora supports Cash on Delivery (COD), InstaPay, and Vodafone Cash with AI-assisted payment proof review and one-click merchant approval. For Sellora subscriptions, we support InstaPay transfer verification and Stripe card checkout." },
     { q: "Can I try it for free?", a: "Yes! Every plan comes with a 14-day free trial — no credit card required." },
-    { q: "Is my data secure?", a: "100%. We use bank-level encryption (AES-256), all data is stored in secure cloud infrastructure, and we never share your customer data with third parties." },
+    { q: "Is my data secure?", a: "Yes. We enforce Supabase Row-Level Security (RLS) for strict workspace isolation, encrypt stored channel tokens at rest (AES-256-GCM), serve all traffic over HTTPS/TLS, and provide optional TOTP two-factor authentication (2FA) for your account." },
   ];
 
 
@@ -760,14 +751,25 @@ export default function Home() {
                 <div className="pricing-features">
                   {plan.features.map((f, j) => (<div key={j} className="pricing-feature"><div className="pricing-feature-check"><Check size={12} /></div>{f}</div>))}
                 </div>
-                <Link
-                  href={`/signup?plan=${plan.name.toLowerCase()}&billing=${isAnnual ? "annual" : "monthly"}`}
-                  className={`btn ${plan.featured ? "btn-primary" : "btn-secondary"} btn-lg`}
-                  id={`pricing-cta-${i}`}
-                  style={{ display: "inline-flex", justifyContent: "center" }}
-                >
-                  {plan.cta}
-                </Link>
+                {plan.ctaHref ? (
+                  <a
+                    href={plan.ctaHref}
+                    className={`btn ${plan.featured ? "btn-primary" : "btn-secondary"} btn-lg`}
+                    id={`pricing-cta-${i}`}
+                    style={{ display: "inline-flex", justifyContent: "center" }}
+                  >
+                    {plan.cta}
+                  </a>
+                ) : (
+                  <Link
+                    href={`/signup?plan=${plan.name.toLowerCase()}&billing=${isAnnual ? "annual" : "monthly"}`}
+                    className={`btn ${plan.featured ? "btn-primary" : "btn-secondary"} btn-lg`}
+                    id={`pricing-cta-${i}`}
+                    style={{ display: "inline-flex", justifyContent: "center" }}
+                  >
+                    {plan.cta}
+                  </Link>
+                )}
               </div>
             ))}
           </div>
@@ -935,7 +937,7 @@ export default function Home() {
               <Link href="/about">{t("footer_about")}</Link>
               <Link href="/blog">{t("footer_blog")}</Link>
               <Link href="/careers">{t("footer_careers")}</Link>
-              <a href="mailto:support@sellora.app">{t("footer_contact")}</a>
+              <a href="mailto:support@sellorachat.com">{t("footer_contact")}</a>
             </div>
             <div className="footer-col">
               <h4>{t("footer_legal")}</h4>
@@ -948,6 +950,7 @@ export default function Home() {
           <div className="footer-extra-links">
             <Link href="/help">Help Center</Link>
             <Link href="/blog">Blog</Link>
+            <Link href="/review">Merchant Reviews</Link>
             <Link href="/affiliates">Affiliates</Link>
             <Link href="/status">Status</Link>
           </div>

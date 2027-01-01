@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuthUser } from '@/lib/auth-helper';
 import { deleteTelegramWebhook } from '@/lib/telegram';
+import { decryptToken } from '@/lib/token-encryption';
 
 let _admin = null;
 function admin() {
@@ -20,7 +21,7 @@ export async function POST(req) {
 
     if (account?.telegram_bot_token) {
       try {
-        await deleteTelegramWebhook({ botToken: account.telegram_bot_token });
+        await deleteTelegramWebhook({ botToken: decryptToken(account.telegram_bot_token) });
       } catch (e) {}
     }
 

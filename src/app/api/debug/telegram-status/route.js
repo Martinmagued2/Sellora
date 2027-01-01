@@ -6,6 +6,20 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
 import { resolveEffectiveAccount } from "@/lib/team-auth";
+import { decryptToken } from "@/lib/token-encryption";
+
+function redactWebhookUrl(url) {
+  if (!url) return "NOT SET";
+  try {
+    const parsed = new URL(url);
+    if (parsed.searchParams.has("token")) {
+      parsed.searchParams.set("token", "[REDACTED]");
+    }
+    return parsed.toString();
+  } catch {
+    return String(url).replace(/token=[^&\s]+/gi, "token=[REDACTED]");
+  }
+}
 
 let _admin = null;
 function admin() {
@@ -41,19 +55,21 @@ export async function GET(req) {
         plan: account.plan,
       },
       webhook_url: account.telegram_bot_token
-        ? `${process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com"}/api/webhooks/telegram?token=${account.telegram_bot_token.slice(0, 10)}...`
+        ? `${process.env.NEXT_PUBLIC_APP_URL || "https://www.sellorachat.com"}/api/webhooks/telegram`
         : null,
     };
 
     // Check if Telegram webhook is actually registered
     if (account.telegram_bot_token) {
       try {
+        const plainBotToken = decryptToken(account.telegram_bot_token);
         const TELEGRAM_API_BASE = "https://api.telegram.org";
-        const res = await fetch(`${TELEGRAM_API_BASE}/bot${account.telegram_bot_token}/getWebhookInfo`);
+        const res = await fetch(`${TELEGRAM_API_BASE}/bot${plainBotToken}/getWebhookInfo`);
         const data = await res.json();
+        const safeUrl = redactWebhookUrl(data.result?.url);
         result.telegram_webhook_info = {
           ok: data.ok,
-          url: data.result?.url || "NOT SET",
+          url: safeUrl,
           has_custom_certificate: data.result?.has_custom_certificate || false,
           pending_update_count: data.result?.pending_update_count || 0,
           last_error_date: data.result?.last_error_date
@@ -68,7 +84,7 @@ export async function GET(req) {
         if (!data.result?.url) {
           diagnosis.push("❌ Webhook URL is NOT set on Telegram — reconnect the bot in Settings");
         } else if (!data.result.url.includes("sellorachat.com")) {
-          diagnosis.push(`❌ Webhook URL points to old domain: ${data.result.url} — reconnect the bot`);
+          diagnosis.push(`❌ Webhook URL points to old domain: ${safeUrl} — reconnect the bot`);
         } else {
           diagnosis.push("✅ Webhook URL is correctly set to sellorachat.com");
         }

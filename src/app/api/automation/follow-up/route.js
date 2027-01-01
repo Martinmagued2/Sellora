@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { sendMessage } from "@/lib/channels/meta";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
+import { decryptToken } from "@/lib/token-encryption";
 
 // Service role client (lazy-initialized)
 let _supabase = null;
@@ -124,7 +125,7 @@ export async function POST(req) {
               to: phoneNumber,
               message: followUpMessage,
               phoneNumberId: waAccount.whatsapp_phone_number_id,
-              accessToken: waAccount.whatsapp_access_token,
+              accessToken: decryptToken(waAccount.whatsapp_access_token),
             });
             deliveredViaChannel = true;
           }
@@ -139,7 +140,8 @@ export async function POST(req) {
             .eq("id", effectiveAccountId)
             .single();
 
-          const accessToken = metaAccount?.[tokenColumn];
+          const rawAccessToken = metaAccount?.[tokenColumn];
+          const accessToken = rawAccessToken ? decryptToken(rawAccessToken) : null;
           const pageId = metaAccount?.[pageIdColumn];
 
           if (accessToken && pageId) {

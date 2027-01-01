@@ -3,8 +3,20 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const GDPR_MD = `Sellora is designed to support data protection compliance under the European General Data Protection Regulation (GDPR) and regional MENA privacy legislation, including Egypt's Data Protection Law No. 151 of 2020.
+
+### 1. Right to Access & Data Portability
+As a merchant using Sellora, you retain visibility into your operational records. You can export your customer CRM, order logs, and conversation data in standard CSV or JSON formats from your workspace settings.
+
+### 2. Right to Erasure ("Right to be Forgotten")
+You can request permanent deletion of your store account, team seats, and associated customer CRM data via our [Data Deletion Instructions](/data-deletion) page or by emailing [support@sellorachat.com](mailto:support@sellorachat.com). Once verified, eligible active workspace records are removed from our operational databases within 30 days.
+
+### 3. Infrastructure & Data Processors
+We rely on established cloud infrastructure providers (Vercel, Supabase, Meta Cloud API, Stripe, and Resend) with TLS encryption in transit and strict tenant Row-Level Security (RLS) isolation.`;
 
 export default function Page() {
   return (
@@ -24,13 +36,13 @@ export default function Page() {
       <main className="landing-container" style={{ padding: "80px 24px" }}>
         <div style={{ maxWidth: "860px", margin: "0 auto" }}>
           <span className="designer-badge" style={{ marginBottom: "16px" }}>
-            <span className="dot" /> EUROPEAN & REGIONAL COMPLIANCE
+            <span className="dot" /> EUROPEAN &amp; REGIONAL COMPLIANCE
           </span>
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
-            GDPR & MENA Data Protection
+            GDPR &amp; MENA Data Protection
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"Sellora is built from the ground up to comply with global data protection regulations, including the European General Data Protection Regulation (GDPR) and local MENA privacy legislation such as Egypt's Data Protection Law No. 151 of 2020.\n\n### 1. Right to Access & Data Portability\nAs a merchant using Sellora, you have total visibility into your operational records. You can export your complete customer CRM, order logs, inventory history, and social conversation analytics in open CSV or JSON formats at any time from your settings.\n\n### 2. Right to Erasure (The \"Right to be Forgotten\")\nYou can request the immediate, permanent deletion of your store account, team seats, and associated customer CRM data. Upon confirmed request, all records are cryptographically wiped from our active Supabase databases and encrypted backups within 30 days.\n\n### 3. Strict Data Processor Standards\nWe partner exclusively with SOC2 Type II and ISO-27001 certified enterprise cloud infrastructure providers (Vercel, Supabase, Meta Cloud API, Paymob) to process social e-commerce workloads, ensuring end-to-end encryption and compliance."}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={GDPR_MD} />
           </div>
           <div style={{ marginTop: "40px", textAlign: "center", display: "flex", justifyContent: "center", gap: "16px", flexWrap: "wrap" }}>
             <Link href="/signup" className="btn-designer-primary" style={{ textDecoration: "none" }}>

@@ -20,6 +20,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendMessage } from "@/lib/channels/meta";
+import { decryptToken } from "@/lib/token-encryption";
 
 let _supabase = null;
 function getSupabase() {
@@ -149,6 +150,7 @@ export async function POST(req) {
     }
 
     // ─── Phase 2: Find carts needing step 1, 2, or 3 ───
+    // Include both 'abandoned' (for Step 1) and 'reminded' (for Steps 2 & 3)
     const { data: abandonedCarts } = await supabase
       .from("abandoned_carts")
       .select(`
@@ -157,7 +159,7 @@ export async function POST(req) {
         first_reminder_sent_at, second_reminder_sent_at, third_reminder_sent_at,
         status, coupon_code
       `)
-      .eq("status", "abandoned")
+      .in("status", ["abandoned", "reminded"])
       .order("abandoned_at", { ascending: false })
       .limit(500);
 
@@ -174,7 +176,7 @@ export async function POST(req) {
           const itemList = (cart.items || []).slice(0, 3).map((i) => `• ${i.name}`).join("\n");
           const message = `Hi ${ctx.customerName || "there"}! 👋 Noticed you were interested in:\n${itemList}\n\nStill want to grab them? I'm here to help with any questions or to place your order. Just reply here!`;
 
-          const sent = await sendRecoveryMessage(ctx);
+          const sent = await sendRecoveryMessage({ ...ctx, message });
           if (sent) {
             await supabase
               .from("abandoned_carts")
@@ -202,7 +204,7 @@ export async function POST(req) {
 
           const message = `Hi ${ctx.customerName || "there"}! Just a friendly nudge — your items are still waiting.${couponLine}\n\nReply here to complete your order anytime.`;
 
-          const sent = await sendRecoveryMessage(ctx);
+          const sent = await sendRecoveryMessage({ ...ctx, message });
           if (sent) {
             await supabase
               .from("abandoned_carts")
@@ -230,7 +232,7 @@ export async function POST(req) {
 
           const message = `Hi ${ctx.customerName || "there"}! 👋 This is our last note about your cart — we'd love to see you complete your order.${couponLine}\n\nThis code expires in 48h. Reply here to checkout!`;
 
-          const sent = await sendRecoveryMessage(ctx);
+          const sent = await sendRecoveryMessage({ ...ctx, message });
           if (sent) {
             await supabase
               .from("abandoned_carts")
@@ -308,13 +310,13 @@ async function resolveRecipient(supabase, cart) {
     };
 
     if (ctx.channel === "whatsapp") {
-      ctx.accessToken = account.whatsapp_access_token;
+      ctx.accessToken = account.whatsapp_access_token ? decryptToken(account.whatsapp_access_token) : null;
       ctx.phoneNumberId = account.whatsapp_phone_number_id;
     } else if (ctx.channel === "instagram") {
-      ctx.accessToken = account.instagram_access_token;
+      ctx.accessToken = account.instagram_access_token ? decryptToken(account.instagram_access_token) : null;
       ctx.pageId = account.instagram_page_id;
     } else {
-      ctx.accessToken = account.facebook_access_token;
+      ctx.accessToken = account.facebook_access_token ? decryptToken(account.facebook_access_token) : null;
       ctx.pageId = account.facebook_page_id;
     }
 
@@ -323,4 +325,9 @@ async function resolveRecipient(supabase, cart) {
     console.error("[RECOVERY] resolveRecipient error:", err.message);
     return null;
   }
+}
+
+// Vercel Cron invokes scheduled jobs via HTTP GET
+export async function GET(req) {
+  return POST(req);
 }

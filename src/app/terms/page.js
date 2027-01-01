@@ -3,8 +3,50 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const TERMS_MD = `Welcome to Sellora ("The Operating System for Social Commerce"). These Terms and Conditions constitute a binding agreement between your business ("Merchant", "Store Owner", or "You") and Sellora governing your access to and use of our web application, AI workflows, and integrations.
+
+### 1. Acceptance of Terms & Platform License
+By creating a Sellora account, connecting your sales channels (Instagram DMs, Facebook Messenger, WhatsApp, Telegram, Email), or using our order management workflows, you agree to these Terms. Sellora grants you a revocable, non-exclusive, non-transferable license to use our platform to operate your social commerce store.
+
+### 2. Merchant Account Registration & Security
+To access Sellora, you must register with valid business credentials. You agree to:
+- Provide accurate store information, email addresses, and contact details.
+- Maintain the confidentiality of your credentials and optionally enable Two-Factor Authentication (TOTP 2FA) in Settings for enhanced protection.
+- Assume responsibility for activities, order confirmations, and customer communications executed under your account or by your invited team members.
+
+### 3. Multi-Channel Social Commerce Rules
+Sellora centralizes customer conversations across WhatsApp, Instagram, Facebook Messenger, Telegram, and Email. You agree to follow the terms of each underlying platform:
+- **Meta & Channel Policies:** You agree not to use Sellora for spamming, unsolicited promotional broadcasts without consent, or prohibited goods.
+- **Merchant Responsibilities:** You remain solely responsible for the legality, pricing accuracy, payment confirmation, and fulfillment of products sold through your channels.
+
+### 4. Storefront & Payment Processing
+- **Shopify Synchronization:** When connected, you authorize Sellora to read product catalogs and sync order/inventory records with your Shopify store.
+- **Payments (InstaPay, Vodafone Cash, COD & Stripe):** For customer store orders, Sellora helps share your configured payment instructions and run AI-assisted OCR on transfer proofs before your confirmation. Sellora is not a bank or money transmitter; all settlements occur directly between you and your customers or payment provider. For SaaS subscriptions, Stripe or verified InstaPay transfer is supported.
+
+### 5. Artificial Intelligence & Supervision
+Sellora provides AI sales and support assistance configured by your workspace catalog, FAQs, and policies. While AI handles routine replies, you are responsible for reviewing escalated threads, verifying payment proofs, and maintaining accurate catalog and policy data.
+
+### 6. Subscriptions, Billing, Free Trial & Cancellation
+- **14-Day Free Trial:** Every new store receives a 14-day free trial with no credit card required.
+- **Billing Cycles:** Subscriptions are billed monthly or annually (20% annual discount) via Stripe or verified InstaPay transfer.
+- **Cancellation:** You may cancel your subscription at any time from Dashboard → Billing. Access continues until the end of the current billing period.
+
+### 7. Service Availability
+We work to maintain high availability across our cloud infrastructure and webhooks, though availability also depends on upstream third-party providers (Meta APIs, Telegram, Shopify, AfterShip, and cloud hosting).
+
+### 8. Intellectual Property
+- **Sellora IP:** All Sellora software, designs, and brand assets remain the property of Sellora.
+- **Merchant IP:** You retain 100% ownership of your brand, product photos, customer lists, and catalog data.
+
+### 9. Limitation of Liability
+To the maximum extent permitted by applicable law, Sellora shall not be liable for indirect, incidental, special, or consequential damages, including losses caused by third-party platform outages or shipping carrier delays. Our total liability shall not exceed the subscription fees paid by you to Sellora in the three (3) months preceding the event.
+
+### 10. Governing Law & Contact
+These Terms are governed by the laws of the Arab Republic of Egypt. For questions, contact [support@sellorachat.com](mailto:support@sellorachat.com).`;
 
 export default function Page() {
   return (
@@ -27,10 +69,10 @@ export default function Page() {
             <span className="dot" /> MERCHANT OPERATING SYSTEM LICENSE
           </span>
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
-            Terms & Conditions of Service
+            Terms &amp; Conditions of Service
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"Welcome to Sellora (\"The Operating System for Social Commerce\"). These Terms and Conditions constitute a legally binding agreement between your business (\"Merchant\", \"Store Owner\", or \"You\") and Sellora governing your access to and use of our web application, automated workflows, AI copilot, and cloud integrations.\n\n### 1. Acceptance of Terms & Operating System License\nBy creating a Sellora account, connecting your sales channels (Instagram DMs, Facebook Messenger, WhatsApp, Telegram, Email), or utilizing our automated order processing, you explicitly agree to these Terms. Sellora grants you a revocable, non-exclusive, non-transferable, limited enterprise license to use our platform to operate and automate your social e-commerce store.\n\n### 2. Merchant Account Registration & 2FA Security\nTo access Sellora Mission Control, you must register with valid business credentials. You agree to:\n- Provide accurate store information, official email addresses, and verified contact numbers.\n- Maintain the confidentiality of your login passwords and enable server-side Two-Factor Authentication (2FA).\n- Assume full responsibility for all activities, order confirmations, and customer communications executed under your account or by your assigned team members.\n\n### 3. Multi-Channel Social Commerce Rules (IG, Messenger, WhatsApp)\nSellora empowers you to centralize customer conversations across Instagram, Facebook Messenger, WhatsApp, Telegram, and Email. You agree to adhere strictly to the respective terms of service of each underlying platform:\n- **Meta Commerce & Messaging Policies:** You agree not to use Sellora for spamming, sending unsolicited promotional broadcasts without opt-in consent, or selling prohibited goods.\n- **Channel Responsibilities:** While Sellora provides sub-second automated replying and intent recognition, you remain solely responsible for the legality, pricing accuracy, and fulfillment of products advertised through your social channels.\n\n### 4. E-Commerce Platform & Payment Gateway Routing\nSellora acts as an intelligent routing bridge connecting your social inbox to your storefront catalog and banking gateways:\n- **Shopify Synchronization:** You authorize Sellora to read product catalogs, lock inventory counts, and create confirmed orders within your connected Shopify store.\n- **Payment Processing (Paymob, InstaPay, Fawry, Vodafone Cash):** Sellora generates secure checkout links and listens for payment verification webhooks. Sellora is not a bank or money transmitter; all financial settlements occur directly between your merchant bank account and your payment processor (Paymob/InstaPay). We are not liable for bank gateway outages or third-party processing delays.\n\n### 5. Artificial Intelligence & Autonomous Workflows\nSellora features an autonomous reasoning engine and AI Copilot engineered to assist your store 24/7:\n- **Autonomous Operations:** When active, Sellora AI answers customer inquiries in native dialect, calculates shipping zones, and generates invoices while you are offline.\n- **Merchant Supervision:** You acknowledge that while our NLP engine achieves 96%+ accuracy, you are responsible for establishing correct store policies, shipping fees, and inventory safety stock limits within your workspace settings.\n\n### 6. Subscriptions, Billing, Free Trial & Cancellation\nSellora is offered under transparent SaaS subscription tiers:\n- **14-Day Free Trial:** Every new store receives a full-featured 14-day free trial with zero credit card required. At the end of the trial, you may choose to upgrade to Starter, Professional, or Business.\n- **Billing Cycles:** Subscriptions are billed monthly or annually (with a 20% annual discount) via Paymob, Fawry, InstaPay, or Stripe.\n- **Instant Cancellation & Proration:** You may cancel your subscription or downgrade your tier at any time with a single click from your billing settings. There are zero cancellation penalties or lock-in contracts. Prorated credits are automatically applied upon tier changes.\n\n### 7. Service Level Agreement (SLA) & Uptime Guarantee\nWe recognize that your online store never sleeps. We commit to:\n- **99.99% Operational Target:** Maintaining continuous cloud availability across our routing infrastructure, database webhooks, and dashboard interface.\n- **Sub-Second Latency:** Ensuring that automated dialect replies and inventory reservations execute in under 1 second under normal network conditions.\n\n### 8. Intellectual Property & Brand Guidelines\n- **Sellora IP:** All software architecture, Next.js code, UI designs, AI prompt chains, trademarks, and the Sellora logo (`/public/logo.png`) remain the exclusive intellectual property of Sellora.\n- **Merchant IP:** You retain 100% ownership of your brand name, product photos, customer lists, and proprietary catalog data. You grant Sellora a limited license to host and process this data solely for providing our service to you.\n\n### 9. Limitation of Liability & Indemnification\nTo the maximum extent permitted by applicable law, Sellora and its founding engineers shall not be liable for any indirect, incidental, special, consequential, or punitive damages, including loss of profits, lost sales due to third-party social network outages (e.g., Meta Instagram or WhatsApp API downtime), or courier delivery failures (e.g., Bosta or Mylerz transit delays). Our total liability shall not exceed the subscription fees paid by you to Sellora in the three (3) months preceding the event.\n\n### 10. Governing Law & Dispute Resolution\nThese Terms and Conditions shall be governed by, construed, and enforced in accordance with the laws of the Arab Republic of Egypt, without regard to conflict of law principles. Any dispute arising from or relating to the use of Sellora shall be subject to the exclusive jurisdiction of the competent courts located in Cairo, Egypt.\n\n### 11. Modifications to Terms\nWe Reserve the right to update or modify these Terms as our operating system expands. We will notify all active store owners via email and dashboard notifications at least 14 days prior to any material policy changes. Continued use of Sellora constitutes acceptance of the revised Terms."}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={TERMS_MD} />
           </div>
           <div style={{ marginTop: "40px", textAlign: "center", display: "flex", justifyContent: "center", gap: "16px", flexWrap: "wrap" }}>
             <Link href="/signup" className="btn-designer-primary" style={{ textDecoration: "none" }}>

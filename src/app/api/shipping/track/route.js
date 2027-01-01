@@ -15,69 +15,6 @@ function getSupabase() {
   return _supabase;
 }
 
-// Helper: generate demo tracking data
-function generateDemoTracking(trackingNumber, carrier, carrierCode) {
-  const now = new Date();
-  const statuses = ["pending", "info_received", "in_transit", "out_for_delivery", "delivered"];
-  const randomStatusIdx = Math.floor(Math.random() * statuses.length);
-  // Bias toward in_transit and delivered for realistic demo
-  const statusWeights = [1, 2, 4, 3, 3];
-  const totalWeight = statusWeights.reduce((a, b) => a + b, 0);
-  let rand = Math.random() * totalWeight;
-  let selectedIdx = 0;
-  for (let i = 0; i < statusWeights.length; i++) {
-    rand -= statusWeights[i];
-    if (rand <= 0) { selectedIdx = i; break; }
-  }
-  const status = statuses[selectedIdx];
-
-  const locations = [
-    "Cairo, Egypt", "Alexandria, Egypt", "Dubai, UAE", "London, UK",
-    "Frankfurt, Germany", "Paris, France", "New York, USA", "Singapore",
-    "Mumbai, India", "Istanbul, Turkey", "Riyadh, Saudi Arabia", "Doha, Qatar"
-  ];
-
-  const checkpoints = [];
-  const numCheckpoints = Math.min(selectedIdx + 1, 5);
-
-  for (let i = numCheckpoints - 1; i >= 0; i--) {
-    const date = new Date(now);
-    date.setHours(date.getHours() - (i * 8 + Math.floor(Math.random() * 4)));
-    const locIdx = Math.floor(Math.random() * locations.length);
-    const tag = statuses[Math.min(i, statuses.length - 1)];
-
-    let message = "";
-    switch (tag) {
-      case "pending": message = "Shipment information received"; break;
-      case "info_received": message = "Package picked up by carrier"; break;
-      case "in_transit": message = `In transit - departed ${locations[locIdx]}`; break;
-      case "out_for_delivery": message = "Out for delivery - with local courier"; break;
-      case "delivered": message = "Delivered - signed by recipient"; break;
-      default: message = "Status update"; break;
-    }
-
-    checkpoints.push({
-      location: locations[locIdx],
-      message,
-      tag,
-      checkpoint_time: date.toISOString(),
-    });
-  }
-
-  const estimatedDelivery = new Date(now);
-  estimatedDelivery.setDate(estimatedDelivery.getDate() + Math.floor(Math.random() * 5) + 1);
-
-  return {
-    tracking_number: trackingNumber,
-    carrier: carrier || "Aramex",
-    carrier_code: carrierCode || "aramex",
-    status,
-    checkpoints,
-    estimated_delivery: status === "delivered" ? null : estimatedDelivery.toISOString(),
-    last_checked_at: now.toISOString(),
-  };
-}
-
 /**
  * GET /api/shipping/track - Track a shipment by tracking number
  * Query params: tracking_number, carrier_code
@@ -114,57 +51,58 @@ export async function GET(req) {
       .single();
 
     const apiKey = account?.aftership_api_key;
-
-    if (apiKey) {
-      // Call AfterShip API
-      try {
-        const url = carrierCode
-          ? `https://api.aftership.com/v4/trackings/${carrierCode}/${trackingNumber}`
-          : `https://api.aftership.com/v4/trackings/${trackingNumber}`;
-
-        const response = await fetch(url, {
-          headers: {
-            "aftership-api-key": apiKey,
-            "Content-Type": "application/json",
-          },
-        });
-
-        const data = await response.json();
-
-        if (data.meta?.code === 200 && data.data?.tracking) {
-          const tracking = data.data.tracking;
-          return NextResponse.json({
-            success: true,
-            tracking: {
-              tracking_number: tracking.tracking_number || trackingNumber,
-              carrier: tracking.title || tracking.slug,
-              carrier_code: tracking.slug || carrierCode,
-              status: mapAfterShipStatus(tracking.tag),
-              checkpoints: (tracking.checkpoints || []).map((cp) => ({
-                location: cp.location || "",
-                message: cp.message || "",
-                tag: mapAfterShipStatus(cp.tag),
-                checkpoint_time: cp.checkpoint_time || cp.created_at,
-              })),
-              estimated_delivery: tracking.expected_delivery || null,
-              last_checked_at: new Date().toISOString(),
-            },
-          });
-        }
-
-        // AfterShip returned an error - fall back to demo
-      } catch (err) {
-        console.error("AfterShip API error:", err.message);
-      }
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          configured: false,
+          error: "Configure your AfterShip API key in Shipping Settings to enable live carrier tracking.",
+        },
+        { status: 400 }
+      );
     }
 
-    // No API key or AfterShip failed - return demo data
-    const demoData = generateDemoTracking(trackingNumber, null, carrierCode);
-    return NextResponse.json({
-      success: true,
-      tracking: demoData,
-      demo: true,
+    const url = carrierCode
+      ? `https://api.aftership.com/v4/trackings/${encodeURIComponent(carrierCode)}/${encodeURIComponent(trackingNumber)}`
+      : `https://api.aftership.com/v4/trackings/${encodeURIComponent(trackingNumber)}`;
+
+    const response = await fetch(url, {
+      headers: {
+        "aftership-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
     });
+
+    const data = await response.json();
+
+    if (data.meta?.code === 200 && data.data?.tracking) {
+      const tracking = data.data.tracking;
+      return NextResponse.json({
+        success: true,
+        tracking: {
+          tracking_number: tracking.tracking_number || trackingNumber,
+          carrier: tracking.title || tracking.slug,
+          carrier_code: tracking.slug || carrierCode,
+          status: mapAfterShipStatus(tracking.tag),
+          checkpoints: (tracking.checkpoints || []).map((cp) => ({
+            location: cp.location || "",
+            message: cp.message || "",
+            tag: mapAfterShipStatus(cp.tag),
+            checkpoint_time: cp.checkpoint_time || cp.created_at,
+          })),
+          estimated_delivery: tracking.expected_delivery || null,
+          last_checked_at: new Date().toISOString(),
+        },
+      });
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        error: data.meta?.message || "Carrier tracking not found on AfterShip.",
+      },
+      { status: 404 }
+    );
   } catch (error) {
     console.error("Shipping track GET error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -198,8 +136,13 @@ export async function POST(req) {
 
     const supabase = getSupabase();
 
-    // Get tracking info from AfterShip or demo
-    let trackingData;
+    // Get tracking info from AfterShip if configured; otherwise save honestly as pending
+    let trackingData = {
+      status: "pending",
+      checkpoints: [],
+      estimated_delivery: null,
+    };
+
     const { data: account } = await supabase
       .from("accounts")
       .select("aftership_api_key")
@@ -207,9 +150,9 @@ export async function POST(req) {
       .single();
 
     const apiKey = account?.aftership_api_key;
+    let syncedWithCarrier = false;
 
     if (apiKey) {
-      // Register with AfterShip
       try {
         const registerRes = await fetch("https://api.aftership.com/v4/trackings", {
           method: "POST",
@@ -240,29 +183,22 @@ export async function POST(req) {
             })),
             estimated_delivery: t.expected_delivery || null,
           };
+          syncedWithCarrier = true;
         }
       } catch (err) {
         console.error("AfterShip register error:", err.message);
       }
     }
 
-    if (!trackingData) {
-      const demo = generateDemoTracking(tracking_number, carrier, carrier_code);
-      trackingData = {
-        status: demo.status,
-        checkpoints: demo.checkpoints,
-        estimated_delivery: demo.estimated_delivery,
-      };
-    }
-
-    // Get order_number for display
+    // Get order_number for display (scoped to user's account)
     let orderDisplay = null;
     if (order_id) {
       const { data: order } = await supabase
         .from("orders")
         .select("order_number")
         .eq("id", order_id)
-        .single();
+        .eq("account_id", user.id)
+        .maybeSingle();
       orderDisplay = order?.order_number || null;
     }
 
@@ -279,7 +215,7 @@ export async function POST(req) {
         title: title || orderDisplay || null,
         checkpoints: trackingData.checkpoints,
         estimated_delivery: trackingData.estimated_delivery,
-        last_checked_at: new Date().toISOString(),
+        last_checked_at: syncedWithCarrier ? new Date().toISOString() : null,
         auto_track: true,
       })
       .select()
@@ -289,7 +225,12 @@ export async function POST(req) {
       return NextResponse.json({ error: "Failed to save tracking: " + error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true, tracking: data });
+    return NextResponse.json({
+      success: true,
+      tracking: data,
+      configured: Boolean(apiKey),
+      syncedWithCarrier,
+    });
   } catch (error) {
     console.error("Shipping track POST error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -343,56 +284,54 @@ export async function PATCH(req) {
       .single();
 
     const apiKey = account?.aftership_api_key;
-    let updatedData;
-
-    if (apiKey) {
-      // Re-fetch from AfterShip
-      try {
-        const url = existing.carrier_code
-          ? `https://api.aftership.com/v4/trackings/${existing.carrier_code}/${existing.tracking_number}`
-          : `https://api.aftership.com/v4/trackings/${existing.tracking_number}`;
-
-        const response = await fetch(url, {
-          headers: {
-            "aftership-api-key": apiKey,
-            "Content-Type": "application/json",
-          },
-        });
-
-        const data = await response.json();
-
-        if (data.meta?.code === 200 && data.data?.tracking) {
-          const tracking = data.data.tracking;
-          updatedData = {
-            status: mapAfterShipStatus(tracking.tag),
-            checkpoints: (tracking.checkpoints || []).map((cp) => ({
-              location: cp.location || "",
-              message: cp.message || "",
-              tag: mapAfterShipStatus(cp.tag),
-              checkpoint_time: cp.checkpoint_time || cp.created_at,
-            })),
-            estimated_delivery: tracking.expected_delivery || null,
-            last_checked_at: new Date().toISOString(),
-          };
-        }
-      } catch (err) {
-        console.error("AfterShip refresh error:", err.message);
-      }
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          configured: false,
+          error: "Configure your AfterShip API key in Shipping Settings to refresh live carrier tracking.",
+        },
+        { status: 400 }
+      );
     }
 
-    if (!updatedData) {
-      // Regenerate demo data with progression
-      const demo = generateDemoTracking(
-        existing.tracking_number,
-        existing.carrier,
-        existing.carrier_code
-      );
-      updatedData = {
-        status: demo.status,
-        checkpoints: demo.checkpoints,
-        estimated_delivery: demo.estimated_delivery,
-        last_checked_at: new Date().toISOString(),
-      };
+    let updatedData = null;
+    try {
+      const url = existing.carrier_code
+        ? `https://api.aftership.com/v4/trackings/${encodeURIComponent(existing.carrier_code)}/${encodeURIComponent(existing.tracking_number)}`
+        : `https://api.aftership.com/v4/trackings/${encodeURIComponent(existing.tracking_number)}`;
+
+      const response = await fetch(url, {
+        headers: {
+          "aftership-api-key": apiKey,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const data = await response.json();
+
+      if (data.meta?.code === 200 && data.data?.tracking) {
+        const tracking = data.data.tracking;
+        updatedData = {
+          status: mapAfterShipStatus(tracking.tag),
+          checkpoints: (tracking.checkpoints || []).map((cp) => ({
+            location: cp.location || "",
+            message: cp.message || "",
+            tag: mapAfterShipStatus(cp.tag),
+            checkpoint_time: cp.checkpoint_time || cp.created_at,
+          })),
+          estimated_delivery: tracking.expected_delivery || null,
+          last_checked_at: new Date().toISOString(),
+        };
+      } else {
+        return NextResponse.json(
+          { success: false, error: data.meta?.message || "Unable to refresh tracking from AfterShip." },
+          { status: 502 }
+        );
+      }
+    } catch (err) {
+      console.error("AfterShip refresh error:", err.message);
+      return NextResponse.json({ success: false, error: "Failed to contact AfterShip API." }, { status: 502 });
     }
 
     // Update the database

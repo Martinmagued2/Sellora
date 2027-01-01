@@ -31,10 +31,16 @@ function getAdminClient() {
 
 export async function POST(req) {
   try {
-    const { adminKey } = await req.json();
-    
-    // 🔒 SECURITY: Use timing-safe comparison instead of !==
-    if (!timingSafeKeyCompare(adminKey, process.env.ADMIN_SECRET_KEY || "")) {
+    const expectedKey = process.env.ADMIN_SECRET_KEY;
+    if (!expectedKey) {
+      return Response.json({ error: "Admin secret key not configured" }, { status: 503 });
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const adminKey = req.headers.get("x-admin-key") || body?.adminKey || "";
+
+    // 🔒 SECURITY: Fail-closed timing-safe comparison
+    if (!adminKey || !timingSafeKeyCompare(adminKey, expectedKey)) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 

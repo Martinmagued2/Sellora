@@ -1,86 +1,110 @@
 "use client";
 
-import React from "react";
-import { ShieldCheck, Code2, Server, Lock, Sparkles, ArrowRight, HeartHandshake, CheckCircle2, MessageSquareQuote, Layers, Terminal } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { ShieldCheck, Code2, Server, Lock, Sparkles, ArrowRight, HeartHandshake, CheckCircle2, MessageSquareQuote, Terminal, Star, PenSquare } from "lucide-react";
 import Image from "next/image";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import "./landing.css";
 
 const TRUST_DICT = {
   en: {
-    badge: "Beta Feedback & What Early Users Are Saying",
-    title1: "Built for Modern E-Commerce.",
+    badge: "Verified Business Reviews & Transparency",
+    title1: "Built for Modern Social Commerce.",
     title2: "Backed by Zero BS.",
-    subtitle: "We believe trust is earned through transparency and software performance—not fake testimonials, fabricated follower counts, or inflated statistics.",
-    skeletonTitle: "Beta Merchant Feedback Coming Soon",
-    skeletonDesc: "We are currently onboarding our first 100 beta stores across Egypt and the MENA region. We refuse to publish fabricated user quotes or fake social proof. Real merchant case studies and verifiable performance metrics will be published here as our beta program expands.",
-    joinBtn: "Join the First 100 Beta Stores",
+    subtitle: "We believe trust is earned through transparency and real merchant feedback—not fake testimonials, fabricated follower counts, or inflated statistics.",
+    emptyTitle: "Real Merchant Reviews — Verified Businesses Only",
+    emptyDesc: "We refuse to publish fabricated quotes or fake star ratings. As verified businesses use Sellora across Egypt and MENA, their real approved reviews appear right here. Already running your store on Sellora? Share your honest experience.",
+    writeReviewBtn: "Leave a Business Review",
+    joinBtn: "Start 14-Day Free Trial",
+    reviewsTitle: "What Verified Businesses Say",
+    verifiedLabel: "Verified Merchant",
     storyBadge: "THE FOUNDER & BUILDER STORY",
     storyTitle: "Why We Built Sellora",
-    storyP1: "As software engineers and e-commerce builders in Egypt and MENA, we watched local sellers and brand owners struggle with a daily operational nightmare: juggling 18 unread WhatsApp tabs, manually copying product prices until 2 AM, and losing up to 40% of orders to faster competitors while verifying Vodafone Cash and InstaPay screenshots by hand.",
-    storyP2: "We realized that existing AI chatbots only added to the noise by acting as gimmicky text generators that still required constant human supervision. We built Sellora to be the unified operating system that silently runs modern social commerce—connecting customer intent directly to inventory locking, instant banking webhooks, and automated courier dispatch.",
+    storyP1: "As software engineers and e-commerce builders in Egypt and MENA, we watched local sellers and brand owners struggle with a daily operational nightmare: juggling dozens of unread WhatsApp and Instagram threads, copying product prices until 2 AM, and losing orders while tracking transfers and stock across disconnected chats.",
+    storyP2: "We realized that basic chatbots only added to the noise. We built Sellora to be a unified operating system for social commerce—connecting 5 messaging channels, live catalog & Shopify inventory, AI-assisted payment proof OCR with 1-click merchant approval, and AfterShip tracking in one calm workspace.",
     techBadge: "TECHNICAL TRANSPARENCY & SECURITY",
-    techTitle: "Enterprise-Grade Infrastructure You Can Inspect",
+    techTitle: "Infrastructure Built for Real Workspaces",
     t1Title: "Modern Serverless Architecture",
-    t1Desc: "Engineered for sub-second page loads, real-time data synchronization, and absolute reliability across all devices.",
-    t2Title: "Supabase Server-Side RLS",
-    t2Desc: "Strict Row-Level Security policies and mandatory two-factor authentication (2FA) enforce absolute data isolation between merchant stores.",
-    t3Title: "Direct Cloud APIs & Webhooks",
-    t3Desc: "Direct integration with WhatsApp Business Cloud API and banking webhook listeners ensure 100% verified checkouts without manual review.",
-    t4Title: "Sub-Second Dialect NLP Engine",
-    t4Desc: "Advanced natural language processing specifically tuned for Egyptian Arabic and Gulf dialects, delivering responses in under 1 second.",
+    t1Desc: "Engineered with Next.js and Supabase for fast page loads, real-time inbox sync, and reliable multi-channel operations.",
+    t2Title: "Supabase RLS & Optional 2FA",
+    t2Desc: "Strict Row-Level Security policies isolate every merchant workspace, backed by optional per-session TOTP two-factor authentication.",
+    t3Title: "Verified Cloud APIs & Webhooks",
+    t3Desc: "HMAC-verified webhooks for Meta (WhatsApp, Instagram, Messenger), Telegram, Email, Shopify, and Stripe keep integrations secure.",
+    t4Title: "Multilingual Dialect AI Engine",
+    t4Desc: "Tuned for Egyptian Arabic, Gulf dialects, French, and English—with instant human escalation whenever your team wants to step in.",
   },
   ar: {
-    badge: "آراء المستخدمين الأوائل وملاحظات النسخة التجريبية",
-    title1: "بُني لتجارة إلكترونية حديثة.",
+    badge: "آراء الشركات الحقيقية والشفافية التامة",
+    title1: "بُني لتجارة اجتماعية حديثة.",
     title2: "بشفافية ومصداقية تامة.",
-    subtitle: "نؤمن بأن الثقة تُكتسب من خلال الشفافية وكفاءة النظام—وليس من خلال التقييمات الوهمية أو أرقام المتابعين المزيفة أو الإحصائيات المبالغ فيها.",
-    skeletonTitle: "آراء تجار النسخة التجريبية (قريباً)",
-    skeletonDesc: "نحن نضم حالياً أول 100 متجر تجريبي في مصر ومنطقة الشرق الأوسط. نرفض قطعياً نشر أي تقييمات وهمية أو اقتباسات غير حقيقية. سيتم نشر دراسات الحالة الحقيقية والأرقام الموثقة هنا مع توسع برنامجنا التجريبي.",
-    joinBtn: "انضم لأول 100 متجر تجريبي",
-    storyBadge: "قصة المطورين والمؤسسين",
+    subtitle: "نؤمن بأن الثقة تُكتسب من خلال الشفافية وتقييمات التجار الحقيقيين—وليس من خلال الاقتباسات الوهمية أو الإحصائيات المبالغ فيها.",
+    emptyTitle: "تقييمات حقيقية — للشركات الموثقة فقط",
+    emptyDesc: "نرفض نشر أي تقييمات وهمية أو نجوم غير حقيقية. تظهر هنا تقييمات التجار الحقيقيين بعد التحقق من حساباتهم. هل تستخدم سيلورا لمتجرك بالفعل؟ شاركنا تجربتك الحقيقية.",
+    writeReviewBtn: "أضف تقييم متجرك",
+    joinBtn: "ابدأ التجربة المجانية 14 يوم",
+    reviewsTitle: "ماذا يقول التجار الموثقون",
+    verifiedLabel: "تاجر موثق",
+    storyBadge: "قصة المؤسس والبناء",
     storyTitle: "لماذا قمنا ببناء Sellora",
-    storyP1: "كمطورين ومهندسين برمجيات في مصر والمنطقة، شاهدنا أصحاب المتاجر والعلامات التجارية المحلية يعانون يومياً من كابوس تشغيلي: التشتت بين 18 شات واتساب مفتوح في نفس الوقت، ونسخ ولصق الأسعار يدوياً حتى الثانية صباحاً، وخسارة 40% من المبيعات لصالح منافسين أسرع أثناء مراجعة سكرين شوت إنستاباي وفودافون كاش يدوياً.",
-    storyP2: "أدركنا أن روبوتات الدردشة العادية (Chatbots) تزيد الطين بلة لأنها مجرد مولدات نصوص تتطلب مراقبة بشرية مستمرة. لذلك بنينا Sellora ليكون نظام التشغيل المتكامل الذي يدير التجارة الإلكترونية بصمت وذكاء—بيربط قصد العميل مباشرة بحجز المخزون، وتأكيد بوابات الدفع اللحظية، وإرسال أوامر الشحن لشركات التوصيل أوتوماتيكياً.",
+    storyP1: "كمهندسي برمجيات في مصر والشرق الأوسط، شاهدنا أصحاب المتاجر يعانون يومياً من التشتت بين عشرات محادثات واتساب وإنستجرام، ونسخ الأسعار يدوياً حتى منتصف الليل، وفقدان الطلبات بين الإيصالات والمحادثات المتفرقة.",
+    storyP2: "أدركنا أن الروبوتات التقليدية لا تحل المشكلة. لذلك بنينا Sellora ليكون نظام التشغيل الموحد للتجارة الاجتماعية—يربط 5 قنوات تواصل، والكتالوج ومخزون شوبيفاي، ومراجعة إيصالات الدفع بالذكاء الاصطناعي مع موافقة التاجر بنقرة واحدة، وتتبع الشحن في مساحة عمل واحدة.",
     techBadge: "الشفافية التقنية وأمان البيانات",
-    techTitle: "بنية تحتية بمواصفات المؤسسات الكبرى",
-    t1Title: "بنية سحابية حديثة وفائقة السرعة",
-    t1Desc: "مصمم لضمان سرعة تحميل فائقة ومزامنة لحظية للبيانات وكفاءة تشغيلية في جميع الأجهزة والشاشات.",
-    t2Title: "أمان Supabase RLS المتقدم",
-    t2Desc: "سياسات عزل بيانات صارمة (Row-Level Security) وتفعيل التحقق الثنائي (2FA) لضمان سرية وحماية تامة لبيانات متجرك وعملائك.",
-    t3Title: "ربط مباشر عبر الويب هوك والـ APIs",
-    t3Desc: "ربط مباشر وسريع مع سحابة WhatsApp Business الرسمية وبوابات الدفع اللحظية لضمان توثيق المدفوعات دون أي تدخل بشري.",
-    t4Title: "محرك معالجة اللهجات الفوري",
-    t4Desc: "معالجة لغوية متطورة في أقل من ثانية ومخصصة بدقة لفهم العامية المصرية والهجات العربية في التجارة الإلكترونية.",
+    techTitle: "بنية تحتية مصممة لمتاجر حقيقية",
+    t1Title: "بنية سحابية حديثة وسريعة",
+    t1Desc: "مبنية باستخدام Next.js و Supabase لأداء سريع ومزامنة لحظية للمحادثات والطلبات.",
+    t2Title: "عزل Supabase RLS وتحقق ثنائي اختياري",
+    t2Desc: "سياسات عزل بيانات صارمة لكل متجر مع خيار تفعيل التحقق الثنائي (TOTP 2FA) لكل جلسة.",
+    t3Title: "ربط APIs وويب هوك موثق",
+    t3Desc: "تحقق تشفيري (HMAC) لرسائل Meta (واتساب وإنستجرام وماسنجر) وتليجرام وشوبيفاي و Stripe.",
+    t4Title: "محرك ذكاء اصطناعي متعدد اللهجات",
+    t4Desc: "يفهم العامية المصرية واللهجات الخليجية والعربية والإنجليزية والفرنسية مع تحويل فوري للفريق البشري عند الحاجة.",
   },
   fr: {
-    badge: "Retours Bêta & Témoignages des Premiers Utilisateurs",
-    title1: "Conçu pour le Commerce Moderne.",
+    badge: "Avis d'Entreprises Vérifiés & Transparence",
+    title1: "Conçu pour le Commerce Social.",
     title2: "100% Transparent, Zéro BS.",
-    subtitle: "Nous croyons que la confiance se mérite par la transparence et la performance du logiciel — pas par de faux témoignages ou des statistiques gonflées.",
-    skeletonTitle: "Retours des Commerçants Bêta (À venir)",
-    skeletonDesc: "Nous intégrons actuellement nos 100 premières boutiques bêta en Égypte et dans la zone MENA. Nous refusons de publier de fausses citations. De véritables études de cas et des métriques vérifiables seront publiées ici à mesure que notre programme s'étend.",
-    joinBtn: "Rejoindre les 100 Premiers Commerçants",
-    storyBadge: "L'HISTOIRE DES FONDATEURS",
+    subtitle: "Nous croyons que la confiance se mérite par la transparence et de vrais retours marchands — jamais par de faux témoignages.",
+    emptyTitle: "Avis Marchands Réels — Entreprises Vérifiées Uniquement",
+    emptyDesc: "Nous refusons de publier de fausses citations ou de fausses étoiles. Les avis approuvés des boutiques utilisant Sellora apparaissent ici. Vous utilisez déjà Sellora ? Partagez votre retour honnête.",
+    writeReviewBtn: "Laisser un Avis Marchand",
+    joinBtn: "Essai Gratuit 14 Jours",
+    reviewsTitle: "Ce que disent nos Marchands Vérifiés",
+    verifiedLabel: "Marchand Vérifié",
+    storyBadge: "L'HISTOIRE DU FONDATEUR",
     storyTitle: "Pourquoi nous avons créé Sellora",
-    storyP1: "En tant qu'ingénieurs logiciels et créateurs e-commerce dans la région MENA, nous avons vu les commerçants locaux lutter chaque jour : gérer 18 onglets WhatsApp non lus, copier-coller les prix à 2h du matin, et perdre jusqu'à 40% de commandes face à des concurrents plus rapides en vérifiant manuellement les reçus InstaPay et Vodafone Cash.",
-    storyP2: "Nous avons réalisé que les chatbots IA classiques n'étaient que de simples générateurs de texte nécessitant une surveillance humaine constante. Nous avons conçu Sellora comme le système d'exploitation unifié qui gère le commerce social de bout en bout : réservant le stock, vérifiant les reçus bancaires par webhook et planifiant les livreurs 100% en autonomie.",
+    storyP1: "En tant qu'ingénieurs logiciels dans la région MENA, nous avons vu les commerçants jongler chaque nuit entre des dizaines de fils WhatsApp et Instagram, copier-coller les prix et perdre des commandes dans des conversations dispersées.",
+    storyP2: "Nous avons conçu Sellora comme le système d'exploitation unifié du commerce social — reliant 5 canaux de messagerie, le catalogue & Shopify, la vérification OCR des preuves de paiement avec validation marchand en 1 clic, et le suivi AfterShip.",
     techBadge: "TRANSPARENCE TECHNIQUE & SÉCURITÉ",
-    techTitle: "Une Infrastructure de Pointe Inspectionnable",
+    techTitle: "Une Infrastructure Conçue pour la Production",
     t1Title: "Architecture Serverless Moderne",
-    t1Desc: "Conçu pour des temps de chargement ultra-rapides, une synchronisation instantanée et une fiabilité absolue.",
-    t2Title: "Sécurité Supabase RLS",
-    t2Desc: "Politiques strictes de sécurité au niveau des lignes (RLS) et authentification à deux facteurs (2FA) pour une isolation totale des données.",
-    t3Title: "APIs Cloud & Webhooks Directs",
-    t3Desc: "Intégration directe avec WhatsApp Business Cloud API et webhooks bancaires pour des vérifications 100% automatisées sans révision manuelle.",
-    t4Title: "Moteur NLP Dialecte Instantané",
-    t4Desc: "Traitement du langage naturel de pointe, spécialement optimisé pour l'arabe égyptien et les dialectes du Golfe en moins d'une seconde.",
+    t1Desc: "Construit avec Next.js et Supabase pour un chargement rapide et une synchronisation temps réel.",
+    t2Title: "Supabase RLS & 2FA Optionnelle",
+    t2Desc: "Isolation stricte des données par espace de travail (RLS) et authentification 2FA TOTP par session disponible en option.",
+    t3Title: "APIs Cloud & Webhooks Signés",
+    t3Desc: "Vérification cryptographique HMAC pour Meta (WhatsApp, Instagram, Messenger), Telegram, Shopify et Stripe.",
+    t4Title: "Moteur IA Multilingue & Dialectes",
+    t4Desc: "Optimisé pour l'arabe égyptien, les dialectes du Golfe, le français et l'anglais avec escalade humaine instantanée.",
   },
 };
 
 export default function HonestTrustSection() {
   const { lang, dir } = useLanguage();
   const d = TRUST_DICT[lang] || TRUST_DICT.en;
+  const [reviews, setReviews] = useState([]);
+  const [avgRating, setAvgRating] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/platform-reviews")
+      .then((r) => (r.ok ? r.json() : { reviews: [] }))
+      .then((data) => {
+        setReviews(Array.isArray(data.reviews) ? data.reviews : []);
+        setAvgRating(data.averageRating ?? null);
+      })
+      .catch(() => {})
+      .finally(() => setLoaded(true));
+  }, []);
 
   return (
     <section className="section" id="testimonials" style={{ background: "var(--bg-primary)", padding: "80px 0", direction: dir }}>
@@ -98,41 +122,95 @@ export default function HonestTrustSection() {
           </p>
         </div>
 
-        {/* ================= 1. EMPTY / SKELETON TESTIMONIAL STATES ================= */}
-        <div style={{ background: "linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.01) 100%)", border: "1px dashed rgba(255, 255, 255, 0.15)", borderRadius: "20px", padding: "40px", marginBottom: "64px", textAlign: "center", position: "relative", overflow: "hidden" }}>
-          <div style={{ width: "56px", height: "56px", borderRadius: "16px", background: "rgba(99, 102, 241, 0.15)", color: "#818cf8", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px", border: "1px solid rgba(99, 102, 241, 0.3)" }}>
-            <MessageSquareQuote size={28} />
-          </div>
-          <h3 style={{ fontSize: "22px", fontWeight: 800, color: "#fff", marginBottom: "12px" }}>
-            {d.skeletonTitle}
-          </h3>
-          <p style={{ fontSize: "14.5px", color: "#94a3b8", maxWidth: "640px", margin: "0 auto 24px", lineHeight: 1.6 }}>
-            {d.skeletonDesc}
-          </p>
-
-          {/* Skeleton Cards Row */}
-          <div className="trust-skeleton-grid">
-            {[1, 2, 3].map((item) => (
-              <div key={item} style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid rgba(255, 255, 255, 0.06)", borderRadius: "14px", padding: "20px", textAlign: dir === "rtl" ? "right" : "left" }}>
-                <div style={{ display: "flex", gap: "4px", marginBottom: "12px" }}>
-                  {[...Array(5)].map((_, j) => (<span key={j} style={{ color: "#475569", fontSize: "14px" }}>★</span>))}
+        {/* ================= 1. REAL VERIFIED BUSINESS REVIEWS ================= */}
+        <div style={{ background: "linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.01) 100%)", border: "1px solid rgba(255, 255, 255, 0.1)", borderRadius: "20px", padding: "40px", marginBottom: "64px", textAlign: "center", position: "relative", overflow: "hidden" }}>
+          {loaded && reviews.length > 0 ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "16px", marginBottom: "28px", textAlign: dir === "rtl" ? "right" : "left" }}>
+                <div>
+                  <h3 style={{ fontSize: "24px", fontWeight: 800, color: "#fff", margin: "0 0 6px" }}>
+                    {d.reviewsTitle}
+                  </h3>
+                  {avgRating !== null && (
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "14px", color: "#cbd5e1" }}>
+                      <span style={{ display: "inline-flex", gap: "2px", color: "#fbbf24" }}>
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star key={s} size={15} fill={s <= Math.round(avgRating) ? "#fbbf24" : "transparent"} color="#fbbf24" />
+                        ))}
+                      </span>
+                      <strong>{avgRating} / 5.0</strong>
+                      <span style={{ color: "#94a3b8" }}>({reviews.length} {reviews.length === 1 ? "verified business" : "verified businesses"})</span>
+                    </div>
+                  )}
                 </div>
-                <div style={{ height: "10px", width: "90%", background: "rgba(255, 255, 255, 0.1)", borderRadius: "4px", marginBottom: "8px" }} />
-                <div style={{ height: "10px", width: "70%", background: "rgba(255, 255, 255, 0.1)", borderRadius: "4px", marginBottom: "16px" }} />
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: "rgba(255, 255, 255, 0.1)" }} />
-                  <div>
-                    <div style={{ height: "8px", width: "80px", background: "rgba(255, 255, 255, 0.15)", borderRadius: "3px", marginBottom: "4px" }} />
-                    <div style={{ height: "7px", width: "50px", background: "rgba(255, 255, 255, 0.08)", borderRadius: "3px" }} />
-                  </div>
-                </div>
+                <Link href="/review" className="btn-designer-secondary" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "8px", padding: "10px 18px", fontSize: "13px" }}>
+                  <PenSquare size={15} /> {d.writeReviewBtn}
+                </Link>
               </div>
-            ))}
-          </div>
 
-          <a href="/signup" className="btn-designer-primary">
-            {d.joinBtn} <ArrowRight size={16} style={{ transform: dir === "rtl" ? "rotate(180deg)" : "none" }} />
-          </a>
+              <div className="trust-skeleton-grid" style={{ marginBottom: 0 }}>
+                {reviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    style={{
+                      background: "rgba(255, 255, 255, 0.03)",
+                      border: "1px solid rgba(255, 255, 255, 0.08)",
+                      borderRadius: "14px",
+                      padding: "22px",
+                      textAlign: dir === "rtl" ? "right" : "left",
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: "14px",
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
+                        <div style={{ display: "flex", gap: "3px" }}>
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <Star key={s} size={14} fill={s <= rev.rating ? "#fbbf24" : "transparent"} color={s <= rev.rating ? "#fbbf24" : "#475569"} />
+                          ))}
+                        </div>
+                        <span style={{ fontSize: "10.5px", color: "#34d399", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                          <CheckCircle2 size={12} /> {d.verifiedLabel}
+                        </span>
+                      </div>
+                      <p style={{ fontSize: "13.5px", color: "#e2e8f0", lineHeight: 1.65, margin: 0 }}>
+                        &ldquo;{rev.review_text}&rdquo;
+                      </p>
+                    </div>
+                    <div style={{ borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: "12px" }}>
+                      <div style={{ fontSize: "13px", fontWeight: 700, color: "#fff" }}>{rev.author_name}</div>
+                      <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                        {rev.author_role ? `${rev.author_role} • ` : ""}{rev.store_name}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ width: "56px", height: "56px", borderRadius: "16px", background: "rgba(99, 102, 241, 0.15)", color: "#818cf8", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px", border: "1px solid rgba(99, 102, 241, 0.3)" }}>
+                <MessageSquareQuote size={28} />
+              </div>
+              <h3 style={{ fontSize: "22px", fontWeight: 800, color: "#fff", marginBottom: "12px" }}>
+                {d.emptyTitle}
+              </h3>
+              <p style={{ fontSize: "14.5px", color: "#94a3b8", maxWidth: "640px", margin: "0 auto 28px", lineHeight: 1.65 }}>
+                {d.emptyDesc}
+              </p>
+
+              <div style={{ display: "flex", justifyContent: "center", gap: "14px", flexWrap: "wrap" }}>
+                <Link href="/review" className="btn-designer-primary" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  <PenSquare size={16} /> {d.writeReviewBtn}
+                </Link>
+                <Link href="/signup" className="btn-designer-secondary" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  {d.joinBtn} <ArrowRight size={16} style={{ transform: dir === "rtl" ? "rotate(180deg)" : "none" }} />
+                </Link>
+              </div>
+            </>
+          )}
         </div>
 
         {/* ================= 2. FOUNDER & BUILDER STORY SECTION ================= */}
@@ -159,15 +237,15 @@ export default function HonestTrustSection() {
             <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "13px", color: "#94a3b8" }}>
               <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0, marginTop: "2px" }} />
-                <span><strong>No Fake Numbers:</strong> What you see in our demos is actual system behavior, not fabricated stats.</span>
+                <span><strong>No Fake Reviews:</strong> Every business review published here comes from a verified Sellora account.</span>
               </div>
               <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0, marginTop: "2px" }} />
-                <span><strong>100% Arabic &amp; Dialect Native:</strong> Engineered from day one for Egypt and the Gulf, not translated as an afterthought.</span>
+                <span><strong>Arabic &amp; Dialect Native:</strong> Engineered from day one for Egypt and the Gulf, alongside English and French.</span>
               </div>
               <div style={{ display: "flex", alignItems: "flex-start", gap: "8px", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0, marginTop: "2px" }} />
-                <span><strong>Direct Bank &amp; Courier Webhooks:</strong> Zero manual screenshots or human approval queues.</span>
+                <span><strong>AI Speed + Merchant Control:</strong> AI handles routine DMs and payment screenshot OCR while you stay in charge of approvals and escalations.</span>
               </div>
             </div>
           </div>

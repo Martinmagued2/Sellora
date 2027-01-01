@@ -17,7 +17,7 @@ import {
   processIncomingComment,
   executePrivateReplyWithLease,
 } from "@/lib/channels/comment-processor";
-import { verifyCronSecretHeader } from "@/app/api/internal/comments/recover-leases/route";
+import { verifyCronSecretHeader } from "@/lib/cron-auth";
 
 describe("1. Meta Comment Webhook Parsers & Verb Normalization", () => {
   it("parses Instagram comments webhook payload with deterministic externalEventId", () => {

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuthUser } from '@/lib/auth-helper';
-import { setupTelegramWebhook, getBotInfo } from '@/lib/telegram';
+import { setupTelegramWebhook, getBotInfo, deriveTelegramWebhookSecret } from '@/lib/telegram';
+import { encryptToken } from '@/lib/token-encryption';
 
 let _admin = null;
 function admin() {
@@ -29,20 +30,21 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Invalid bot token: ' + e.message }, { status: 400 });
     }
 
-    // Set up webhook
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || `https://${req.headers.get('host')}`;
-    const webhookUrl = `${appUrl}/api/webhooks/telegram?token=${botToken}`;
+    // Set up webhook using account ID + Telegram secret_token header (never put bot token in URL)
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com').replace(/\/$/, '');
+    const webhookUrl = `${appUrl}/api/webhooks/telegram?account=${encodeURIComponent(user.id)}`;
+    const secretToken = deriveTelegramWebhookSecret(user.id, botToken);
 
     try {
-      await setupTelegramWebhook({ botToken, webhookUrl });
+      await setupTelegramWebhook({ botToken, webhookUrl, secretToken });
     } catch (e) {
       return NextResponse.json({ error: 'Failed to set up webhook: ' + e.message }, { status: 500 });
     }
 
-    // Save to account
+    // Save encrypted bot token to account
     const db = admin();
     await db.from('accounts').update({
-      telegram_bot_token: botToken,
+      telegram_bot_token: encryptToken(botToken),
       telegram_connected: true,
       telegram_bot_username: botInfo.username,
       telegram_webhook_verified: true,

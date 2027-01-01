@@ -41,6 +41,28 @@ import { createClient } from "@supabase/supabase-js";
 import { generateText } from "ai";
 import { buildStandaloneProvider } from "@/lib/ai/standalone-provider";
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Cross-Origin-Resource-Policy": "cross-origin",
+};
+
+function jsonCors(body, init = {}) {
+  return NextResponse.json(body, {
+    ...init,
+    headers: { ...CORS_HEADERS, ...(init.headers || {}) },
+  });
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
+const rateLimitMap = new Map();
+const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
+const RATE_LIMIT_MAX = 15; // 15 messages per minute per visitor
+
 let _admin = null;
 function admin() {
   if (!_admin) {
@@ -57,20 +79,27 @@ export async function POST(req) {
     const { account_id, message, visitor_id, session_id } = await req.json();
 
     if (!account_id || !message || !visitor_id) {
-      return NextResponse.json({ error: "account_id, message, and visitor_id are required" }, { status: 400 });
+      return jsonCors({ error: "account_id, message, and visitor_id are required" }, { status: 400 });
     }
 
     // Rate limit by visitor_id
     const now = Date.now();
     const hits = (rateLimitMap.get(visitor_id) || []).filter(t => now - t < RATE_LIMIT_WINDOW);
     if (hits.length >= RATE_LIMIT_MAX) {
-      return NextResponse.json(
+      return jsonCors(
         { error: "Too many messages. Please slow down." },
         { status: 429 }
       );
     }
     hits.push(now);
     rateLimitMap.set(visitor_id, hits);
+    if (rateLimitMap.size > 5000) {
+      for (const [k, v] of rateLimitMap) {
+        const fresh = v.filter(t => now - t < RATE_LIMIT_WINDOW);
+        if (fresh.length === 0) rateLimitMap.delete(k);
+        else rateLimitMap.set(k, fresh);
+      }
+    }
 
     const db = admin();
 
@@ -81,10 +110,10 @@ export async function POST(req) {
       .maybeSingle();
 
     if (!account) {
-      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+      return jsonCors({ error: "Account not found" }, { status: 404 });
     }
     if (account.live_chat_enabled === false) {
-      return NextResponse.json({ error: "Live chat not enabled" }, { status: 403 });
+      return jsonCors({ error: "Live chat not enabled" }, { status: 403 });
     }
 
     // Find or create customer + conversation for this visitor
@@ -156,24 +185,63 @@ export async function POST(req) {
     // ─── Handle special intents ───
     const lowerMsg = message.toLowerCase();
 
-    // Intent: Order tracking
-    const orderMatch = message.match(/#?([A-Z0-9]{6,12})/i);
+    // Intent: Order tracking — require exact order number AND matching phone or email to prevent enumeration
+    const orderMatch = message.match(/#?(ORD-[A-Z0-9-]{4,20}|[A-Z0-9]{6,14})/i);
     if (/track|order status|where.*order|my order/.test(lowerMsg) && orderMatch) {
       const orderNum = orderMatch[1].toUpperCase();
+      const phoneMatch = message.match(/(?:\+?\d[\d\s-]{6,15}\d)/);
+      const emailMatch = message.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+      if (!phoneMatch && !emailMatch) {
+        const reply = `To protect your privacy, please share your order number (${orderNum}) along with the phone number or email used at checkout.`;
+        await db.from("messages").insert({
+          conversation_id: conversationId, account_id,
+          direction: "outgoing", content: reply, type: "text", is_ai: true,
+        });
+        return jsonCors({
+          reply,
+          actions: [],
+          quick_replies: ["Talk to a human"],
+          conversation_id: conversationId,
+        });
+      }
+
       const { data: order } = await db.from("orders")
-        .select("id, order_number, status, total, currency, created_at, tracking_number, carrier")
+        .select("id, order_number, status, total, currency, created_at, tracking_number, carrier, customer:customers(phone, email)")
         .eq("account_id", account_id)
-        .ilike("order_number", `%${orderNum}%`)
+        .eq("order_number", orderNum)
         .maybeSingle();
-      if (order) {
+
+      const providedPhone = phoneMatch ? phoneMatch[0].replace(/\D/g, "") : "";
+      const customerPhone = (order?.customer?.phone || "").replace(/\D/g, "");
+      const phoneMatches = Boolean(
+        providedPhone &&
+        customerPhone &&
+        (customerPhone === providedPhone || customerPhone.endsWith(providedPhone.slice(-8)))
+      );
+      const emailMatches = Boolean(
+        emailMatch &&
+        order?.customer?.email &&
+        order.customer.email.toLowerCase() === emailMatch[0].toLowerCase()
+      );
+
+      if (order && (phoneMatches || emailMatches)) {
+        const safeOrder = {
+          order_number: order.order_number,
+          status: order.status,
+          total: order.total,
+          currency: order.currency,
+          created_at: order.created_at,
+          tracking_number: order.tracking_number,
+          carrier: order.carrier,
+        };
         const reply = `Order ${order.order_number}:\n• Status: ${order.status}\n• Total: ${order.total} ${order.currency}\n• Placed: ${new Date(order.created_at).toLocaleDateString()}${order.tracking_number ? `\n• Tracking: ${order.tracking_number} (${order.carrier || "carrier"})` : ""}`;
         await db.from("messages").insert({
           conversation_id: conversationId, account_id,
           direction: "outgoing", content: reply, type: "text", is_ai: true,
         });
-        return NextResponse.json({
+        return jsonCors({
           reply,
-          actions: [{ type: "track_order", order }],
+          actions: [{ type: "track_order", order: safeOrder }],
           quick_replies: ["Where is my order?", "Talk to a human"],
           conversation_id: conversationId,
         });
@@ -198,7 +266,7 @@ export async function POST(req) {
         action_url: `/dashboard/conversations?id=${conversationId}`,
         priority: "medium",
       });
-      return NextResponse.json({
+      return jsonCors({
         reply,
         actions: [{ type: "handoff_to_human", conversation_id: conversationId }],
         quick_replies: [],
@@ -221,7 +289,7 @@ export async function POST(req) {
           conversation_id: conversationId, account_id,
           direction: "outgoing", content: reply, type: "text", is_ai: true,
         });
-        return NextResponse.json({
+        return jsonCors({
           reply,
           actions: [{ type: "show_products", products }],
           quick_replies: ["Show me more", "What's your return policy?", "Talk to a human"],
@@ -296,7 +364,7 @@ Rules:
           direction: "outgoing", content: reply, type: "text", is_ai: true,
         });
 
-        return NextResponse.json({
+        return jsonCors({
           reply,
           actions: [],
           quick_replies: generateQuickReplies(message),
@@ -314,7 +382,7 @@ Rules:
       direction: "outgoing", content: fallbackReply, type: "text", is_ai: true,
     });
 
-    return NextResponse.json({
+    return jsonCors({
       reply: fallbackReply,
       actions: [],
       quick_replies: ["Show me products", "Track my order", "Talk to a human"],
@@ -322,7 +390,7 @@ Rules:
     });
   } catch (e) {
     console.error("[WEBSITE-ASSISTANT] error:", e.message);
-    return NextResponse.json({ error: "Server error: " + e.message }, { status: 500 });
+    return jsonCors({ error: "Server error" }, { status: 500 });
   }
 }
 

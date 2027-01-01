@@ -3,8 +3,64 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const PRIVACY_MD = `At Sellora ("The Operating System for Social Commerce"), safeguarding your store's operational data and your customers' personal information is our highest priority. This Privacy Policy details how we collect, process, encrypt, and isolate information across our multi-channel platform.
+
+### 1. Introduction & Scope
+This policy applies to all merchants, store owners, team members, and buyers interacting with Sellora across Egypt, the Middle East and North Africa (MENA), the European Union, and globally. By connecting your social sales channels (Instagram DMs, Facebook Messenger, WhatsApp, Telegram, or Email) and e-commerce storefronts (Shopify), you entrust us with business data.
+
+### 2. Information We Collect
+We collect only the data required to run your social commerce operations:
+- **Merchant Account Data:** Store name, owner email, phone number, business details, and team member role assignments.
+- **Connected Channel Logs:** Incoming and outgoing message content from Instagram DMs, Facebook Messenger, WhatsApp, Telegram, and Email for intent recognition, dialect processing, and replying.
+- **E-Commerce Transaction Data:** Product catalogs, SKUs, inventory counts, order values, customer names, delivery addresses, and shipping statuses.
+- **Payment Verification Metadata:** Transfer references and customer-submitted payment screenshots (for InstaPay or mobile wallet verification), plus Stripe subscription metadata. **We never collect or store raw credit card numbers or bank PINs.**
+
+### 3. How We Use Your Information
+Your data is used exclusively to operate your store workflows:
+- Generating fast, dialect-accurate AI replies to customer inquiries across connected channels.
+- Syncing product catalog and inventory data with your Sellora or Shopify store.
+- Running AI-assisted OCR on customer payment screenshots so merchants can verify InstaPay or mobile wallet transfers with one click.
+- Syncing shipment tracking via AfterShip (when configured by the merchant) and sending order updates to buyers.
+- Generating revenue, conversation, and customer analytics for your workspace dashboard.
+
+### 4. Row-Level Security (RLS) & Strict Data Isolation
+Sellora enforces tenant isolation using Supabase Server-Side Row-Level Security (RLS) policies. Database records, orders, customer profiles, and chat threads are scoped to your unique workspace \`account_id\`.
+
+### 5. Third-Party Integrations & Gateways
+Sellora transmits operational payloads only to the third-party integrations you enable:
+- **Meta Cloud APIs (Instagram, Messenger, WhatsApp):** Message routing adheres to Meta's platform encryption and privacy rules.
+- **Telegram Bot API & Email:** Delivers messages for connected Telegram bots and inbound email addresses.
+- **Shopify Cloud:** Catalog sync and order synchronization via OAuth 2.0.
+- **Stripe:** Subscription billing and payment portal processing.
+- **AfterShip (Optional):** Live shipment tracking lookups when you configure your AfterShip API key.
+
+### 6. Data Retention & Deletion
+You maintain ownership and control over your workspace data:
+- **How to Request Deletion:** Merchants, account owners, team members, and individuals whose personal data is processed through connected sales channels may request deletion by emailing [support@sellorachat.com](mailto:support@sellorachat.com). Full instructions are available on our Data Deletion Instructions page (/data-deletion).
+- **Scope & Verification:** Before processing any deletion request, we verify the requester's identity and account ownership. Once verified, eligible active workspace data is deleted from our operational systems within a reasonable timeframe.
+- **Legal Retention & Backups:** Certain limited records (such as billing records and append-only security audit logs) may be retained where required by law or accounting obligations. Infrastructure backups expire automatically according to our database provider's retention schedule.
+- **Revoking Access:** You can disconnect channels (WhatsApp, Instagram, Facebook Messenger, Telegram, Email, or Shopify) at any time from Sellora Settings or directly through Meta Business Integrations settings.
+
+### 7. Encryption & Account Security
+- **Encryption at Rest:** Connected channel tokens are encrypted using AES-256-GCM before storage, and database infrastructure encrypts data at rest.
+- **Encryption in Transit:** All API traffic, webhook transmissions, and dashboard communications use HTTPS/TLS.
+- **Two-Factor Authentication (2FA):** Optional server-side TOTP 2FA is available to protect merchant accounts across both dashboard pages and API endpoints.
+
+### 8. Cookies & Local Storage
+Sellora uses essential cookies and browser local storage strictly for authentication sessions, per-session 2FA verification, CSRF protection, and UI preferences (\`en\`, \`ar\`, or \`fr\` language and \`light\`/\`dark\` theme).
+
+### 9. Your Rights & Data Portability
+You can export your customer CRM, order logs, and workspace data in CSV or JSON formats, revoke connected channel access at any time, and inspect workspace security audit logs.
+
+### 10. Contacting Our Data Protection Office
+If you have questions regarding data privacy or compliance, contact us at:
+- **Email:** [support@sellorachat.com](mailto:support@sellorachat.com)
+- **Data Deletion Instructions:** https://www.sellorachat.com/data-deletion
+- **Location:** Cairo, Arab Republic of Egypt`;
 
 export default function Page() {
   return (
@@ -29,13 +85,13 @@ export default function Page() {
       <main className="landing-container" style={{ padding: "80px 24px" }}>
         <div style={{ maxWidth: "860px", margin: "0 auto" }}>
           <span className="designer-badge" style={{ marginBottom: "16px" }}>
-            <span className="dot" /> MENA & GLOBAL E-COMMERCE PRIVACY STANDARDS
+            <span className="dot" /> MENA &amp; GLOBAL E-COMMERCE PRIVACY STANDARDS
           </span>
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
-            Privacy Policy & Data Protection
+            Privacy Policy &amp; Data Protection
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"At Sellora (\"The Operating System for Social Commerce\"), safeguarding your store's operational data and your customers' personal information is our absolute highest priority. This Privacy Policy details how we collect, process, encrypt, and isolate information across our multi-channel platform.\n\n### 1. Introduction & Scope\nThis policy applies to all merchants, store owners, team members, and buyers interacting with Sellora across Egypt, the Middle East and North Africa (MENA), the European Union, and globally. By connecting your social sales channels (Instagram DMs, Facebook Messenger, WhatsApp, Telegram, or Email) and e-commerce storefronts (Shopify), you entrust us with critical business data. We honor that trust through total transparency and bank-grade architecture.\n\n### 2. Information We Collect\nWe collect only the precise data points required to run your social commerce operations autonomously:\n- **Merchant Account Data:** Store name, owner email, phone number, business registration details, and team member role assignments.\n- **Connected Channel Logs:** Incoming message text from Instagram DMs, Facebook Messenger, WhatsApp, Telegram, and Email for natural language intent recognition, dialect processing, and automated replying.\n- **E-Commerce Transaction Data:** Product catalogs, SKUs, inventory counts, order values, customer names, delivery addresses, and shipping statuses.\n- **Payment Verification Metadata:** Webhook transaction tokens from Paymob, InstaPay Egypt, Fawry digital invoicing, and mobile wallets (Vodafone Cash). **We never collect or store raw credit card numbers or bank account PINs.**\n\n### 3. How We Use Your Information\nYour data is utilized exclusively to power your autonomous store workflows:\n- Generating instant, dialect-accurate AI replies to customer inquiries across Instagram, Messenger, and WhatsApp.\n- Automatically reserving Shopify inventory when a customer requests a specific product size or color.\n- Issuing unique, encrypted payment checkouts via Paymob and verifying InstaPay/Fawry receipts without manual human review.\n- Dispatching shipment orders to courier partners (Bosta and Mylerz) and sending real-time tracking updates to buyers.\n- Generating aggregated, anonymized revenue and conversion analytics for your command center dashboard.\n\n### 4. Row-Level Security (RLS) & Strict Data Isolation\nA core architectural pillar of Sellora is absolute tenant isolation. We utilize Supabase Server-Side Row-Level Security (RLS) policies. Every database query, order record, customer profile, and chat thread is cryptographically tagged with your unique `store_id`. It is technically impossible for another merchant or unauthorized team member to view, access, or query your store's customer data or message history.\n\n### 5. Third-Party Integrations & Gateways\nTo provide an end-to-end operating system, Sellora securely transmits necessary operational payloads to verified cloud partners:\n- **Meta Cloud APIs (Instagram, Messenger, WhatsApp):** Message routing adheres to Meta's strict enterprise encryption and privacy protocols.\n- **Shopify Cloud:** Catalog sync and order creation via secure OAuth 2.0 token exchange.\n- **Paymob & Banking Gateways:** Signed webhook listeners verify transaction completion.\n- **Bosta & Mylerz Shipping Gateways:** Delivery address and recipient contact transmission for courier dispatch.\n\n### 6. Data Retention & Deletion\nYou maintain ownership and control over your workspace data:\n- **How to Request Deletion:** Merchants, account owners, team members, and individuals whose personal data is processed through connected sales channels may request deletion by emailing support@sellorachat.com. Full instructions — including required identifying information, identity and account ownership verification, and how to disconnect integrations — are available on our Data Deletion Instructions page (/data-deletion).\n- **Scope & Verification:** Before processing any deletion request, we verify the requester's identity and account ownership. Once verified, eligible active workspace data (such as account details, connected channel tokens, conversations, customer records, product catalogs, and associated records) is deleted from our operational systems within a reasonable timeframe.\n- **Legal Retention & Backups:** Certain limited records (such as billing/payment records and append-only security audit logs) may be retained where required by law, accounting obligations, or security integrity. Infrastructure backups managed by our cloud database provider are not individually edited and expire automatically according to the provider's standard retention schedule.\n- **Revoking Access:** You can disconnect connected channels (WhatsApp, Instagram, Facebook Messenger, Telegram, or Shopify) at any time from Sellora Settings or revoke app access directly through Meta Business Integrations settings.\n\n### 7. Bank-Level Encryption Standards\nAll data managed by Sellora is protected by industry-leading cryptographic standards:\n- **Encryption at Rest:** All databases, message archives, and customer files are encrypted using AES-256 bit encryption.\n- **Encryption in Transit:** All API traffic, webhook transmissions, and dashboard communications enforce TLS 1.3 encryption.\n- **Two-Factor Authentication (2FA):** Server-side TOTP 2FA enforcement prevents unauthorized administrative account access.\n\n### 8. Cookies & Local Storage\nSellora uses minimal, essential cookies and browser local storage strictly for operational functionality:\n- Maintaining secure, encrypted authentication sessions and preventing Cross-Site Request Forgery (CSRF).\n- Storing interface preferences such as language selection (`en`, `ar`, or `fr`) and theme toggle (`light` or `dark` mode).\n- We do not use third-party tracking or advertising pixel cookies on our merchant dashboard.\n\n### 9. Your Rights & Data Portability\nAs the rightful owner of your business data, you have the right to:\n- **Export Your Data:** Download your complete customer CRM, order logs, product performance metrics, and conversation history in standard CSV or JSON formats at any time.\n- **Revoke API Access:** Disconnect any social channel (Instagram, Facebook Messenger, WhatsApp) or e-commerce storefront (Shopify) with a single click, instantly terminating data synchronization.\n- **Audit Logs:** Review detailed security logs tracking team member logins, RBAC role modifications, and inventory adjustments.\n\n### 10. Contacting Our Data Protection Office\nIf you have any questions regarding data encryption, RLS policies, or privacy compliance, please contact our founding engineering team and Data Protection Officer directly at:\n- **Email:** support@sellorachat.com\n- **Data Deletion Instructions:** https://www.sellorachat.com/data-deletion\n- **Location:** Cairo, Arab Republic of Egypt"}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={PRIVACY_MD} />
           </div>
           <div style={{ marginTop: "24px", padding: "18px 22px", borderRadius: "12px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px", fontSize: "14px", color: "#cbd5e1" }}>
             <span>Need to request deletion of your personal data or revoke connected channel access?</span>

@@ -9,6 +9,16 @@ function admin() {
   return _admin;
 }
 
+function internalHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (process.env.CRON_SECRET) h['Authorization'] = `Bearer ${process.env.CRON_SECRET}`;
+  return h;
+}
+
+export async function GET(req) {
+  return POST(req);
+}
+
 export async function POST(req) {
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
@@ -77,7 +87,7 @@ export async function POST(req) {
   // ─── 21. CARRIER STATUS SYNC ───
   try {
     const { data: accounts } = await db.from('accounts')
-      .select('id, carrier_sync_enabled, carrier_arjamex_api_key, carrier_bosta_api_key, carrier_mylerz_api_key')
+      .select('id, carrier_sync_enabled, carrier_aramex_api_key, carrier_bosta_api_key, carrier_mylerz_api_key')
       .eq('carrier_sync_enabled', true);
 
     for (const account of accounts || []) {
@@ -131,8 +141,8 @@ export async function POST(req) {
 
               if (conv) {
                 try {
-                  await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+                    method: 'POST', headers: internalHeaders(),
                     body: JSON.stringify({ conversationId: conv.id, content: msg, type: 'text', channel: conv.channel }),
                   });
                   await db.from('carrier_shipments').update({ customer_notified: true }).eq('id', shipment.id);
@@ -204,8 +214,8 @@ export async function POST(req) {
           if (!conv) continue;
 
           try {
-            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+              method: 'POST', headers: internalHeaders(),
               body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
             });
             if (!sendRes.ok) continue;

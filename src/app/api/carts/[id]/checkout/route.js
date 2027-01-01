@@ -12,6 +12,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
+import { resolveEffectiveAccount } from "@/lib/team-auth";
 
 let _adminClient = null;
 function getAdminClient() {
@@ -35,6 +36,9 @@ export async function POST(req, { params }) {
     const user = await getAuthUser(req);
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+    const { effectiveAccountId } = await resolveEffectiveAccount(user);
+    const acctId = effectiveAccountId || user.id;
+
     const { id: cartId } = await params;
     const { shippingAddress = null, notes = null, paymentMethod = null } = await req.json();
 
@@ -44,7 +48,7 @@ export async function POST(req, { params }) {
       .from("carts")
       .select("*")
       .eq("id", cartId)
-      .eq("account_id", user.id)
+      .eq("account_id", acctId)
       .single();
 
     if (cartErr || !cart) {
@@ -59,7 +63,7 @@ export async function POST(req, { params }) {
 
     // Create the order
     const orderPayload = {
-      account_id: user.id,
+      account_id: acctId,
       customer_id: cart.customer_id,
       order_number: generateOrderNumber(),
       items: cart.items,
@@ -94,35 +98,39 @@ export async function POST(req, { params }) {
         converted_order_id: order.id,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", cartId);
+      .eq("id", cartId)
+      .eq("account_id", acctId);
 
-    // Decrement stock for each product
+    // Decrement stock for each product (tenant-scoped)
     for (const item of cart.items) {
       try {
         const { data: product } = await admin
           .from("products")
           .select("stock")
           .eq("id", item.product_id)
-          .single();
+          .eq("account_id", acctId)
+          .maybeSingle();
         if (product && Number(product.stock) >= item.qty) {
           await admin
             .from("products")
             .update({ stock: Number(product.stock) - item.qty })
-            .eq("id", item.product_id);
+            .eq("id", item.product_id)
+            .eq("account_id", acctId);
         }
       } catch (e) {
         console.warn(`[CART-CHECKOUT] stock decrement failed for ${item.product_id}:`, e.message);
       }
     }
 
-    // Update customer lifetime value
+    // Update customer lifetime value (tenant-scoped)
     if (cart.customer_id) {
       try {
         const { data: customer } = await admin
           .from("customers")
           .select("total_orders, total_spent, lifetime_value")
           .eq("id", cart.customer_id)
-          .single();
+          .eq("account_id", acctId)
+          .maybeSingle();
         if (customer) {
           await admin
             .from("customers")
@@ -132,7 +140,8 @@ export async function POST(req, { params }) {
               lifetime_value: Number(customer.lifetime_value || 0) + Number(cart.total),
               last_active_at: new Date().toISOString(),
             })
-            .eq("id", cart.customer_id);
+            .eq("id", cart.customer_id)
+            .eq("account_id", acctId);
         }
       } catch (e) {
         console.warn("[CART-CHECKOUT] customer update failed:", e.message);

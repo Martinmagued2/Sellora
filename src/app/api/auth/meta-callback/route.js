@@ -63,13 +63,27 @@ export async function GET(request) {
 
   console.log("[META-CALLBACK] OAuth callback received");
 
-  // Determine the public base URL
-  // On Vercel, the request.url origin is internal, so we use x-forwarded-host
-  const forwardedHost = request.headers.get("x-forwarded-host");
-  const forwardedProto = request.headers.get("x-forwarded-proto") || "https";
-  const baseUrl = forwardedHost
-    ? `${forwardedProto}://${forwardedHost}`
+  // Determine the public base URL safely (prevent Host / X-Forwarded-Host open-redirect injection)
+  const allowedHosts = new Set(["sellorachat.com", "www.sellorachat.com", "localhost", "127.0.0.1"]);
+  if (process.env.NEXT_PUBLIC_APP_URL) {
+    try { allowedHosts.add(new URL(process.env.NEXT_PUBLIC_APP_URL).hostname); } catch {}
+  }
+  if (process.env.VERCEL_URL) {
+    allowedHosts.add(process.env.VERCEL_URL.replace(/^https?:\/\//, "").split("/")[0].split(":")[0]);
+  }
+  const rawForwardedHost = (request.headers.get("x-forwarded-host") || "").split(",")[0].trim();
+  const forwardedHostname = rawForwardedHost.split(":")[0].toLowerCase();
+  const forwardedProto = request.headers.get("x-forwarded-proto") === "http" ? "http" : "https";
+  const trustedAppOrigin = process.env.NEXT_PUBLIC_APP_URL
+    ? process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")
     : url.origin;
+  const isAllowedForwardedHost =
+    rawForwardedHost &&
+    /^[a-z0-9.-]+(:\d+)?$/i.test(rawForwardedHost) &&
+    (allowedHosts.has(forwardedHostname) || forwardedHostname.endsWith(".sellorachat.com"));
+  const baseUrl = isAllowedForwardedHost
+    ? `${forwardedProto}://${rawForwardedHost}`
+    : trustedAppOrigin;
 
   console.log("[META-CALLBACK] Base URL:", baseUrl);
 

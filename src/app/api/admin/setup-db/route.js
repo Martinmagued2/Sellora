@@ -21,11 +21,14 @@ function timingSafeKeyCompare(a, b) {
 }
 
 export async function GET(req) {
-  const { searchParams } = new URL(req.url);
-  const adminKey = searchParams.get("adminKey");
-  
-  // 🔒 SECURITY: Use timing-safe comparison instead of !==
-  if (!timingSafeKeyCompare(adminKey, process.env.ADMIN_SECRET_KEY || "")) {
+  const expectedKey = process.env.ADMIN_SECRET_KEY;
+  if (!expectedKey) {
+    return Response.json({ error: "Admin secret key not configured" }, { status: 503 });
+  }
+
+  // SECURITY: Accept admin secret via header only (never query string to avoid URL/log leakage)
+  const adminKey = req.headers.get("x-admin-key") || "";
+  if (!adminKey || !timingSafeKeyCompare(adminKey, expectedKey)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -90,7 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_read ON public.notifications(accoun
 CREATE INDEX IF NOT EXISTS idx_notifications_type ON public.notifications(account_id, type);
 ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS notify_escalations BOOLEAN DEFAULT true;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Service role full access" ON public.notifications FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Users manage own notifications" ON public.notifications FOR ALL TO authenticated USING (account_id = auth.uid() OR public.is_team_member(account_id)) WITH CHECK (account_id = auth.uid() OR public.is_team_member(account_id));
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'conversations_status_check' AND conrelid = 'public.conversations'::regclass) THEN
     ALTER TABLE public.conversations DROP CONSTRAINT conversations_status_check;

@@ -3,24 +3,24 @@ import { ThemeProvider } from "@/lib/theme/ThemeProvider";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 
 export const metadata = {
-  title: "Sellora — Automate Your WhatsApp, Instagram & Facebook Sales",
+  title: "Sellora — The Operating System for Social Commerce",
   description:
-    "The #1 platform for automating WhatsApp, Instagram, and Facebook business messaging. AI auto-replies, product catalogs, order management, and customer CRM — all in one dashboard.",
+    "Unify WhatsApp, Instagram, Facebook Messenger, Telegram, and Email in one workspace. AI sales & support replies, product catalogs, order management, and customer CRM.",
   keywords:
-    "WhatsApp business automation, Instagram selling, Facebook Messenger, social commerce, order management, AI auto-reply, Sellora",
+    "WhatsApp business automation, Instagram selling, Facebook Messenger, Telegram commerce, social commerce, order management, AI auto-reply, Sellora",
   openGraph: {
-    title: "Sellora — Automate Your WhatsApp, Instagram & Facebook Sales",
+    title: "Sellora — The Operating System for Social Commerce",
     description:
-      "Turn your WhatsApp, Instagram & Facebook DMs into a sales machine. AI-powered replies, product catalog, order tracking, and CRM.",
+      "Turn WhatsApp, Instagram, Messenger, Telegram & Email conversations into orders. AI-powered replies, product catalog, order tracking, and CRM.",
     type: "website",
     locale: "en_US",
     siteName: "Sellora",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Sellora — Automate Your WhatsApp, Instagram & Facebook Sales",
+    title: "Sellora — The Operating System for Social Commerce",
     description:
-      "Turn your WhatsApp, Instagram & Facebook DMs into a sales machine.",
+      "Turn WhatsApp, Instagram, Messenger, Telegram & Email conversations into orders.",
   },
 };
 

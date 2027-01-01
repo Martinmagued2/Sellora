@@ -31,17 +31,17 @@ const DASH_DICT = {
     actTitle: "Recent Activity",
     viewAll: "View all",
     act1: "Instagram order #1058 confirmed",
-    act2: "Payment received via Paymob",
+    act2: "InstaPay proof approved",
     act3: "Order #1057 created",
-    act4: "Courier booked (Bosta)",
+    act4: "Tracking added (AfterShip)",
     act5: "Customer notified on WhatsApp",
     chanTitle: "Sales Channels",
     copilotTitle: "Sellora Copilot",
     c1: "Customer asked about size & price",
-    c2: "Inventory reserved",
-    c3: "Paymob payment link generated",
+    c2: "Stock verified & cart created",
+    c3: "InstaPay instructions shared",
     c4: "WhatsApp reply sent",
-    c5: "Courier scheduled",
+    c5: "Packing slip generated",
     cDone: "✦ Completed",
     cFooter: "All tasks completed automatically",
     storeName: "Smouha Store",
@@ -76,17 +76,17 @@ const DASH_DICT = {
     actTitle: "النشاط المباشر",
     viewAll: "عرض الكل",
     act1: "تأكيد أوردر إنستجرام #1084",
-    act2: "تم استلام الدفع عبر Paymob",
+    act2: "تمت الموافقة على إيصال InstaPay",
     act3: "تم إنشاء أوردر #1057",
-    act4: "تم حجز مندوب الشحن (بوسطة)",
+    act4: "تم إضافة رقم التتبع (AfterShip)",
     act5: "تم إرسال إشعار العميل واتساب",
     chanTitle: "قنوات المبيعات",
     copilotTitle: "Sellora Copilot",
     c1: "استفسار العميل عن المقاس والسعر",
-    c2: "تم حجز المخزون أوتوماتيكياً",
-    c3: "تم إنشاء رابط دفع Paymob",
+    c2: "تم فحص المخزون وتجهيز السلة",
+    c3: "تم إرسال بيانات تحويل InstaPay",
     c4: "تم إرسال رد الواتساب",
-    c5: "تم جدولة مندوب التوصيل",
+    c5: "تم تجهيز بوليصة التغليف",
     cDone: "✦ تم بنجاح",
     cFooter: "تم إنجاز كافة المهام أوتوماتيكياً دون تدخل",
     storeName: "فرع سموحة",
@@ -121,17 +121,17 @@ const DASH_DICT = {
     actTitle: "Activité Récente",
     viewAll: "Voir tout",
     act1: "Commande Instagram #1058 confirmée",
-    act2: "Paiement reçu via Paymob",
+    act2: "Preuve InstaPay approuvée",
     act3: "Commande #1057 créée",
-    act4: "Livreur réservé (Bosta)",
+    act4: "Suivi ajouté (AfterShip)",
     act5: "Client notifié sur WhatsApp",
     chanTitle: "Canaux de Vente",
     copilotTitle: "Sellora Copilot",
     c1: "Demande client taille & prix",
-    c2: "Stock réservé en direct",
-    c3: "Lien de paiement Paymob généré",
+    c2: "Stock vérifié & panier créé",
+    c3: "Instructions InstaPay envoyées",
     c4: "Réponse WhatsApp envoyée",
-    c5: "Livreur programmé",
+    c5: "Bordereau généré",
     cDone: "✦ Terminé",
     cFooter: "Toutes les tâches exécutées automatiquement",
     storeName: "Boutique Smouha",
@@ -211,11 +211,11 @@ export default function HeroDashboardMockup() {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "10.5px" }}>
               {[
-                { id: "#1084", cust: "Omar Khaled", val: `650 ${d.currency}`, pay: "InstaPay (Paymob)", status: "✔ Confirmed", stColor: "#10b981", time: "2m ago" },
-                { id: "#1085", cust: "Sara Ahmed", val: `1,200 ${d.currency}`, pay: "InstaPay", status: "🚚 Shipped (Bosta)", stColor: "#818cf8", time: "14m ago" },
+                { id: "#1084", cust: "Omar Khaled", val: `650 ${d.currency}`, pay: "InstaPay (Approved)", status: "✔ Confirmed", stColor: "#10b981", time: "2m ago" },
+                { id: "#1085", cust: "Sara Ahmed", val: `1,200 ${d.currency}`, pay: "InstaPay", status: "🚚 Shipped", stColor: "#818cf8", time: "14m ago" },
                 { id: "#1086", cust: "Karim Ali", val: `450 ${d.currency}`, pay: "Cash on Delivery", status: "⏳ Preparing", stColor: "#f59e0b", time: "25m ago" },
-                { id: "#1087", cust: "Mona Hassan", val: `850 ${d.currency}`, pay: "FawryPay", status: "✔ Delivered", stColor: "#10b981", time: "1h ago" },
-                { id: "#1088", cust: "Youssef Nabil", val: `2,400 ${d.currency}`, pay: "Visa / Mastercard", status: "✔ Confirmed", stColor: "#10b981", time: "2h ago" },
+                { id: "#1087", cust: "Mona Hassan", val: `850 ${d.currency}`, pay: "Vodafone Cash", status: "✔ Delivered", stColor: "#10b981", time: "1h ago" },
+                { id: "#1088", cust: "Youssef Nabil", val: `2,400 ${d.currency}`, pay: "Stripe Card", status: "✔ Confirmed", stColor: "#10b981", time: "2h ago" },
               ].map((row, i) => (
                 <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr 1.2fr 1fr 0.8fr", gap: "6px", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.05)", direction: dir }}>
                   <strong style={{ color: "#fff" }}>{row.id}</strong>
@@ -259,11 +259,11 @@ export default function HeroDashboardMockup() {
                 </div>
                 <div style={{ background: "#1f2937", color: "#fff", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(99,102,241,0.3)", alignSelf: dir === "rtl" ? "flex-end" : "flex-start", maxWidth: "85%" }}>
                   <span style={{ fontSize: "9px", color: "#818cf8", fontWeight: 700, display: "block" }}>⚡ SELLORA AI INSTANT REPLY</span>
-                  أهلاً أستاذ عمر! 📦 كشفت على أوردر #1084 في نظام بوسطة: شحنتك مع المندوب وفي طريقها للتسليم اليوم قبل الساعة 5 مساءً. رقم المندوب: 01098827162.
+                  أهلاً أستاذ عمر! 📦 شحنة أوردر #1084 في الطريق للتسليم ورقم التتبع المسجل في حسابك: TRK-8812. سنبلغك فور تحديث حالة التسليم!
                 </div>
               </div>
               <div style={{ marginTop: "10px", paddingTop: "8px", borderTop: "1px solid rgba(255,255,255,0.08)", fontSize: "9.5px", color: "#64748b", textAlign: "center" }}>
-                🔒 Verified Meta Cloud API • Zero Human Delay
+                🔒 Verified Meta Cloud API • Unified Inbox
               </div>
             </div>
           </div>
@@ -340,10 +340,10 @@ export default function HeroDashboardMockup() {
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "10px" }}>
               {[
-                { name: "Paymob Direct Webhook", type: "Visa / Mastercard / Meeza", status: "✔ Active & Verified", vol: `28,400 ${d.currency} processed` },
-                { name: "InstaPay Egypt Auto-Sync", type: "Instant Banking Webhook", status: "✔ Active & Verified", vol: `14,100 ${d.currency} processed` },
-                { name: "Fawry Digital Invoicing", type: "FawryPay Kiosk Codes", status: "✔ Active & Verified", vol: `6,200 ${d.currency} processed` },
-                { name: "Vodafone Cash / Mobile Wallets", type: "Electronic Wallets API", status: "✔ Active & Verified", vol: `3,800 ${d.currency} processed` },
+                { name: "InstaPay Proof Review", type: "AI OCR + 1-Click Merchant Approval", status: "✔ Active", vol: `28,400 ${d.currency} logged` },
+                { name: "Vodafone Cash / Wallets", type: "Transfer Proof & Reference Tracking", status: "✔ Active", vol: `14,100 ${d.currency} logged` },
+                { name: "Cash on Delivery (COD)", type: "Chat Confirmation & Order Logging", status: "✔ Active", vol: `6,200 ${d.currency} logged` },
+                { name: "Stripe Card Billing", type: "SaaS Subscription & Portal", status: "✔ Active", vol: `Card checkout ready` },
               ].map((gw, i) => (
                 <div key={i} style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(16,185,129,0.2)", borderRadius: "10px", padding: "12px", display: "flex", flexDirection: "column", gap: "6px", direction: dir }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -363,15 +363,15 @@ export default function HeroDashboardMockup() {
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(255,255,255,0.03)", padding: "10px 12px", borderRadius: "10px", border: "1px solid rgba(255,255,255,0.06)", flexDirection: dir === "rtl" ? "row-reverse" : "row" }}>
-              <span style={{ fontWeight: 800, fontSize: "12px", color: "#fff" }}>🚚 Bosta &amp; Mylerz Live Dispatch (14 Out Today)</span>
-              <span style={{ background: "rgba(16,185,129,0.15)", color: "#34d399", padding: "4px 8px", borderRadius: "6px", fontSize: "10px", fontWeight: 700 }}>On-time Rate: 98.4%</span>
+              <span style={{ fontWeight: 800, fontSize: "12px", color: "#fff" }}>🚚 AfterShip Shipment Tracking (Sample View)</span>
+              <span style={{ background: "rgba(16,185,129,0.15)", color: "#34d399", padding: "4px 8px", borderRadius: "6px", fontSize: "10px", fontWeight: 700 }}>Live Tracking Sync</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "10.5px" }}>
               {[
-                { trk: "TRK-8812", ord: "Order #1084", loc: "Alexandria (Smouha)", cur: "Mahmoud A.", status: "🚚 Out for Delivery", stColor: "#10b981", time: "10m ago" },
-                { trk: "TRK-8813", ord: "Order #1085", loc: "Cairo (Nasr City)", cur: "Khaled S.", status: "✔ Delivered (1:45 PM)", stColor: "#818cf8", time: "1h ago" },
-                { trk: "TRK-8814", ord: "Order #1086", loc: "Giza (Dokki)", cur: "Bosta Express", status: "⏳ In Transit", stColor: "#f59e0b", time: "2h ago" },
-                { trk: "TRK-8815", ord: "Order #1087", loc: "Mansoura", cur: "Mylerz VIP", status: "✔ Delivered", stColor: "#10b981", time: "3h ago" },
+                { trk: "TRK-8812", ord: "Order #1084", loc: "Alexandria (Smouha)", cur: "Aramex", status: "🚚 Out for Delivery", stColor: "#10b981", time: "10m ago" },
+                { trk: "TRK-8813", ord: "Order #1085", loc: "Cairo (Nasr City)", cur: "DHL", status: "✔ Delivered", stColor: "#818cf8", time: "1h ago" },
+                { trk: "TRK-8814", ord: "Order #1086", loc: "Giza (Dokki)", cur: "Aramex", status: "⏳ In Transit", stColor: "#f59e0b", time: "2h ago" },
+                { trk: "TRK-8815", ord: "Order #1087", loc: "Mansoura", cur: "Local Carrier", status: "✔ Delivered", stColor: "#10b981", time: "3h ago" },
               ].map((row, i) => (
                 <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr 1.5fr 1fr 1.2fr 0.8fr", gap: "6px", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.05)", direction: dir }}>
                   <strong style={{ color: "#fff", fontFamily: "monospace" }}>{row.trk}</strong>
@@ -432,10 +432,10 @@ export default function HeroDashboardMockup() {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "10.5px" }}>
               {[
-                { num: "Rule 1", title: "Instant Dialect NLP Reply (<1s)", desc: "When customer messages on WhatsApp/IG → AI identifies intent & replies in dialect", status: "● Active (1,420 runs)" },
-                { num: "Rule 2", title: "Shopify Inventory Locking", desc: "When customer asks for size/color → Check live Shopify stock & reserve item for 30 mins", status: "● Active (312 runs)" },
-                { num: "Rule 3", title: "Paymob & InstaPay Checkout", desc: "When customer selects InstaPay/Fawry → Generate unique checkout link & auto-confirm receipt", status: "● Active (128 runs)" },
-                { num: "Rule 4", title: "Bosta Courier Dispatch", desc: "When order status is Paid → Auto-book Bosta courier pickup and send live tracking to customer", status: "● Active (128 runs)" },
+                { num: "Rule 1", title: "Instant Dialect NLP Reply", desc: "When customer messages on WhatsApp/IG → AI identifies intent & replies in dialect", status: "● Active" },
+                { num: "Rule 2", title: "Live Catalog & Cart Sync", desc: "When customer asks for size/color → Check live catalog stock & build order cart", status: "● Active" },
+                { num: "Rule 3", title: "AI Payment Proof OCR", desc: "When customer uploads InstaPay/wallet receipt → Extract amount & queue for 1-click approval", status: "● Active" },
+                { num: "Rule 4", title: "AfterShip Tracking Alerts", desc: "When tracking number is logged → Sync shipment updates & notify customer in chat", status: "● Active" },
               ].map((r, i) => (
                 <div key={i} style={{ display: "grid", gridTemplateColumns: "0.8fr 1.8fr 2.5fr 1.2fr", gap: "8px", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "10px 12px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.05)", direction: dir }}>
                   <span style={{ background: "rgba(99,102,241,0.2)", color: "#818cf8", padding: "2px 6px", borderRadius: "4px", fontWeight: 700, textAlign: "center" }}>{r.num}</span>
@@ -458,10 +458,10 @@ export default function HeroDashboardMockup() {
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "10px" }}>
               {[
-                { title: "Store Profile & Catalog", val: "Smouha Store • Connected to Shopify Cloud", status: "✔ Verified Sync", color: "#10b981" },
-                { title: "Security & Access Control", val: "Server-Side 2FA Enforced • Webhook Replay Protection", status: "🔒 Bank-Grade", color: "#818cf8" },
-                { title: "Team Members & RBAC", val: "Martin Magued (Owner/Admin) • 3 Agent Seats Active", status: "👥 Active", color: "#34d399" },
-                { title: "Connected Channels & Gateways", val: "WhatsApp Cloud API • Instagram • Paymob Direct Listener", status: "🟢 99.99% Uptime", color: "#10b981" },
+                { title: "Store Profile & Catalog", val: "Smouha Store • Connected to Shopify Cloud", status: "✔ Synced", color: "#10b981" },
+                { title: "Security & Access Control", val: "Optional TOTP 2FA • HMAC Webhook Verification", status: "🔒 Protected", color: "#818cf8" },
+                { title: "Team Members & RBAC", val: "Workspace Owner • Role-Based Team Access", status: "👥 Active", color: "#34d399" },
+                { title: "Connected Channels", val: "WhatsApp • Instagram • Messenger • Telegram • Email", status: "🟢 5 Channels", color: "#10b981" },
               ].map((s, i) => (
                 <div key={i} style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "10px", padding: "12px", display: "flex", flexDirection: "column", gap: "6px", direction: dir }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

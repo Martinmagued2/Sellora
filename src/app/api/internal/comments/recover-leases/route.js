@@ -9,20 +9,9 @@
  *   `reconciliation_required` (NEVER back to `not_sent`) in bounded batches.
  */
 
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { recoverExpiredPrivateReplyLeases } from "@/lib/channels/comment-processor";
-
-export function verifyCronSecretHeader(authHeader, expectedSecret) {
-  if (!expectedSecret || !authHeader || !authHeader.startsWith("Bearer ")) {
-    return false;
-  }
-  const provided = authHeader.slice(7).trim();
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(expectedSecret, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
+import { verifyCronSecretHeader } from "@/lib/cron-auth";
 
 export async function POST(request) {
   const expected = process.env.CRON_COMMENTS_SECRET || "";

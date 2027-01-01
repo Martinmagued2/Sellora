@@ -10,6 +10,16 @@ function admin() {
   return _admin;
 }
 
+function internalHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (process.env.CRON_SECRET) h['Authorization'] = `Bearer ${process.env.CRON_SECRET}`;
+  return h;
+}
+
+export async function GET(req) {
+  return POST(req);
+}
+
 export async function POST(req) {
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
@@ -70,8 +80,8 @@ export async function POST(req) {
           if (!conv) continue;
 
           try {
-            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+              method: 'POST', headers: internalHeaders(),
               body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
             });
             if (!sendRes.ok) continue;
@@ -124,8 +134,8 @@ export async function POST(req) {
           if (!conv) continue;
 
           try {
-            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+              method: 'POST', headers: internalHeaders(),
               body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
             });
             if (!sendRes.ok) continue;
@@ -185,8 +195,8 @@ export async function POST(req) {
           if (!conv) continue;
 
           try {
-            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+              method: 'POST', headers: internalHeaders(),
               body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
             });
             if (!sendRes.ok) continue;
@@ -230,8 +240,8 @@ export async function POST(req) {
           if (!conv) continue;
 
           try {
-            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/messages/send`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const sendRes = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/messages/send`, {
+              method: 'POST', headers: internalHeaders(),
               body: JSON.stringify({ conversationId: conv.id, content: message, type: 'text', channel: conv.channel }),
             });
             if (!sendRes.ok) continue;
@@ -263,8 +273,8 @@ export async function POST(req) {
 
         for (const segment of (segments || [])) {
           try {
-            await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/segments/${segment.id}/compute`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
+            await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'https://www.sellorachat.com'}/api/segments/${segment.id}/compute`, {
+              method: 'POST', headers: internalHeaders(),
             });
             results.segments.updated++;
           } catch (e) {}

@@ -74,14 +74,14 @@ export async function GET(request) {
       };
 
       if (!existingAccount) {
-        // 4. If new: Create account
+        // 4. If new: Create account (rely on DB defaults for plan / plan_status)
         await supabase.from("accounts").insert({
           id: data.user.id,
           email: data.user.email,
-          business_name: data.user.user_metadata?.full_name || "My Store",
+          business_name: data.user.user_metadata?.business_name || data.user.user_metadata?.full_name || "My Store",
           owner_name: data.user.user_metadata?.full_name || "",
-          plan: "starter",
-          plan_status: "trialing",
+          phone: data.user.user_metadata?.phone || null,
+          birth_date: data.user.user_metadata?.birth_date || null,
           ai_enabled: true, // Explicitly enable AI auto-reply for new accounts
         });
 

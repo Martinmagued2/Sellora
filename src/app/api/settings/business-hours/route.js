@@ -6,7 +6,6 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAuthUser } from "@/lib/auth-helper";
 import { resolveEffectiveAccount } from "@/lib/team-auth";
-export { isBusinessOpen } from "@/lib/business-hours";
 
 let _admin = null;
 function admin() {

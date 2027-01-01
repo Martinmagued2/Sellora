@@ -34,6 +34,7 @@ export default function SocialSellingPage() {
   const [personality, setPersonality] = useState('friendly_negotiator');
   const [copiedLink, setCopiedLink] = useState(false);
   const [storeSlug, setStoreSlug] = useState('');
+  const [resolvedStoreId, setResolvedStoreId] = useState(null);
   const [sampleProduct, setSampleProduct] = useState(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://sellorachat.com';
@@ -53,22 +54,33 @@ export default function SocialSellingPage() {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
         const acctId = effectiveAccountId || user.id;
-        const targetStoreKey = currentStoreId || acctId;
 
-        const [haggleRes, storeRes, prodRes] = await Promise.all([
-          supabase.from('social_haggle_settings').select('*').eq('store_id', targetStoreKey).maybeSingle(),
-          supabase.from('stores').select('slug').eq('account_id', acctId).limit(1).maybeSingle(),
+        const [storeRes, prodRes] = await Promise.all([
+          currentStoreId
+            ? supabase.from('stores').select('id, slug').eq('id', currentStoreId).eq('account_id', acctId).maybeSingle()
+            : supabase.from('stores').select('id, slug').eq('account_id', acctId).limit(1).maybeSingle(),
           supabase.from('products').select('name, price').eq('account_id', acctId).eq('status', 'active').limit(1).maybeSingle(),
         ]);
 
-        if (haggleRes.data) {
-          setIsEnabled(haggleRes.data.is_enabled ?? true);
-          setMaxDiscount(haggleRes.data.max_discount_pct ?? 15);
-          setMinMargin(haggleRes.data.min_margin_pct ?? 25);
-          setPersonality(haggleRes.data.personality_style || 'friendly_negotiator');
-        }
+        const targetStoreKey = storeRes.data?.id || null;
+        setResolvedStoreId(targetStoreKey);
         if (storeRes.data?.slug) setStoreSlug(storeRes.data.slug);
         if (prodRes.data) setSampleProduct(prodRes.data);
+
+        if (targetStoreKey) {
+          const { data: haggleData } = await supabase
+            .from('social_haggle_settings')
+            .select('*')
+            .eq('store_id', targetStoreKey)
+            .maybeSingle();
+
+          if (haggleData) {
+            setIsEnabled(haggleData.is_enabled ?? true);
+            setMaxDiscount(haggleData.max_discount_pct ?? 15);
+            setMinMargin(haggleData.min_margin_pct ?? 25);
+            setPersonality(haggleData.personality_style || 'friendly_negotiator');
+          }
+        }
       } catch (err) {
         console.error("Failed to load haggle settings:", err);
       } finally {
@@ -89,7 +101,11 @@ export default function SocialSellingPage() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
-      const targetStoreKey = currentStoreId || effectiveAccountId || user.id;
+      const targetStoreKey = resolvedStoreId || currentStoreId;
+      if (!targetStoreKey) {
+        toast?.error("Create a store first before saving negotiation guardrails.");
+        return;
+      }
 
       const { error } = await supabase.from('social_haggle_settings').upsert(
         {

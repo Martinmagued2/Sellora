@@ -11,7 +11,8 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getAuthUser } from "@/lib/auth-helper";
+import { verifyAdmin } from "@/lib/admin-auth";
+import { decryptToken } from "@/lib/token-encryption";
 
 const META_API_URL = "https://graph.facebook.com/v21.0";
 
@@ -27,8 +28,11 @@ function admin() {
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser(req);
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const adminCheck = await verifyAdmin(req);
+    if (!adminCheck?.isAdmin) {
+      return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+    }
+    const user = adminCheck.user;
 
     const db = admin();
 
@@ -68,8 +72,8 @@ export async function GET(req) {
 
     // We'll test both the stored Page token AND a fresh User token
     // to see the difference.
-    const pageToken = account.facebook_access_token;
-    let userToken = account.meta_user_access_token;
+    const pageToken = decryptToken(account.facebook_access_token);
+    let userToken = account.meta_user_access_token ? decryptToken(account.meta_user_access_token) : null;
 
     // If we don't have a user token stored, let's try to get one by
     // exchanging the page token (this won't work, but shows the attempt)
@@ -101,7 +105,6 @@ export async function GET(req) {
         const pagesData = await pagesRes.json();
         result.tests.pages_with_ig = {
           status: pagesRes.status,
-          raw_response: pagesData,
           pages_found: pagesData.data?.length || 0,
           pages: (pagesData.data || []).map((p) => ({
             id: p.id,

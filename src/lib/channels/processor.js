@@ -52,7 +52,7 @@ async function deliverToTelegramOrEmail(channel, accountId, recipientId, message
     if (tgAccount?.telegram_bot_token) {
       const { sendTelegramMessage } = await import("@/lib/telegram");
       await sendTelegramMessage({
-        botToken: tgAccount.telegram_bot_token,
+        botToken: decryptToken(tgAccount.telegram_bot_token),
         chatId: recipientId,
         text: message,
       });
@@ -1169,7 +1169,7 @@ export async function processIncomingMessage({
                   try {
                     const { sendTelegramMessage } = await import("@/lib/telegram");
                     await sendTelegramMessage({
-                      botToken: tgAccount.telegram_bot_token,
+                      botToken: decryptToken(tgAccount.telegram_bot_token),
                       chatId: senderId,
                       text: aiReply,
                     });

@@ -3,8 +3,24 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import MarkdownProse from "../components/MarkdownProse";
 import "../components/landing/landing.css";
+
+const SECURITY_MD = `Sellora employs a multi-layered, defense-in-depth security architecture to protect your workspace, connected channels, and customer data.
+
+### 1. Optional Per-Session Two-Factor Authentication (TOTP 2FA)
+Merchants can enable TOTP Two-Factor Authentication (compatible with Google Authenticator, Authy, and 1Password) in Settings → Security. When enabled, Sellora enforces per-session cryptographic verification across both dashboard pages and authenticated API endpoints, with single-use backup codes and replay protection.
+
+### 2. Cryptographic Webhook Verification & Token Encryption
+- Incoming webhooks from Meta (WhatsApp, Instagram, Messenger), Shopify, Stripe, Telegram, and inbound Email are verified using HMAC cryptographic signatures or per-account secret tokens before processing.
+- Stored channel access tokens (Meta, WhatsApp, Shopify, Telegram) are encrypted at rest using AES-256-GCM.
+
+### 3. Strict Row-Level Security (RLS) & Audit Logging
+- Database access is scoped per workspace using Supabase Row-Level Security (RLS) policies and privileged column protections.
+- Critical workspace actions—including login events, team role updates, and security settings changes—are logged to an audit trail.
+
+To report a security vulnerability responsibly, contact [support@sellorachat.com](mailto:support@sellorachat.com).`;
 
 export default function Page() {
   return (
@@ -24,13 +40,13 @@ export default function Page() {
       <main className="landing-container" style={{ padding: "80px 24px" }}>
         <div style={{ maxWidth: "860px", margin: "0 auto" }}>
           <span className="designer-badge" style={{ marginBottom: "16px" }}>
-            <span className="dot" /> BANK-GRADE PROTECTION & 2FA
+            <span className="dot" /> WORKSPACE PROTECTION &amp; TOTP 2FA
           </span>
           <h1 style={{ fontSize: "38px", fontWeight: 900, margin: "0 0 24px", color: "#fff" }}>
-            Security & Enterprise Architecture
+            Security &amp; Workspace Architecture
           </h1>
-          <div className="designer-card" style={{ padding: "44px", fontSize: "15px", color: "#cbd5e1", lineHeight: 1.8, whiteSpace: "pre-line", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {"Sellora employs a multi-layered, defense-in-depth security architecture to ensure your online store runs autonomously without vulnerability or interruption.\n\n### 1. Mandatory Server-Side 2FA Enforcement\nAll administrative login sessions, team member invitations, and role-based access control (RBAC) modifications are protected by mandatory server-side Two-Factor Authentication (TOTP/2FA), preventing credential stuffing and unauthorized account takeover.\n\n### 2. Cryptographic Webhook Replay Protection\nIncoming financial webhooks and payment confirmations from Paymob, InstaPay Egypt, Fawry, and Shopify are rigorously validated using HMAC SHA-256 cryptographic signatures combined with timestamp replay protection to prevent spoofing or fraudulent order confirmations.\n\n### 3. Immutable Security Audit Logging\nEvery critical workspace action—including price adjustments, inventory overrides, manual order creations, and team member permission changes—is permanently recorded in an immutable security audit log available for your inspection."}
+          <div className="designer-card" style={{ padding: "44px" }}>
+            <MarkdownProse content={SECURITY_MD} />
           </div>
           <div style={{ marginTop: "40px", textAlign: "center", display: "flex", justifyContent: "center", gap: "16px", flexWrap: "wrap" }}>
             <Link href="/signup" className="btn-designer-primary" style={{ textDecoration: "none" }}>
